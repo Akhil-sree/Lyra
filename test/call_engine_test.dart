@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lyra/services/call_engine.dart';
 import 'package:lyra/services/lyra_error.dart';
@@ -10,6 +12,9 @@ const _cfg = ApiConfig(apiKey: 'sk-user', fishKey: 'fk');
 
 class FakeStt implements SpeechPort {
   bool permitted = true;
+
+  /// When set, initialize() waits on it, like a permission dialog.
+  Completer<void>? gate;
   int listens = 0;
   int stops = 0;
   void Function(String, bool)? onResult;
@@ -18,6 +23,7 @@ class FakeStt implements SpeechPort {
   @override
   Future<bool> initialize({void Function()? onError}) async {
     this.onError = onError;
+    await gate?.future;
     return permitted;
   }
 
@@ -174,7 +180,7 @@ void main() {
       await r.engine.start();
       expect(r.ai.calls, 0);
       expect(r.engine.error, contains('OpenRouter API key'));
-      expect(r.engine.state, CallState.connecting);
+      expect(r.engine.state, CallState.idle, reason: 'must be retryable');
       r.engine.dispose();
     });
 
@@ -183,6 +189,7 @@ void main() {
       await r.engine.start();
       expect(r.ai.calls, 0);
       expect(r.engine.error, contains('permission'));
+      expect(r.engine.state, CallState.idle, reason: 'must be retryable');
       r.engine.dispose();
     });
 
@@ -193,6 +200,102 @@ void main() {
       await pumpEventQueue();
       expect(r.ai.calls, 1);
       expect(r.engine.state, CallState.idle);
+      r.engine.dispose();
+    });
+  });
+
+  group('CallEngine call boundaries', () {
+    test('a sentence that mentions a farewell does not end the call', () async {
+      final r = Rig();
+      await r.engine.start();
+      r.stt.emit('Did you see your friend yesterday', finalResult: true);
+      await pumpEventQueue();
+      expect(r.engine.state, CallState.listening);
+      r.engine.dispose();
+    });
+
+    test('ending the call while it connects never opens the mic', () async {
+      final r = Rig()..stt.gate = Completer<void>();
+      final starting = r.engine.start();
+      await pumpEventQueue();
+      expect(r.engine.state, CallState.connecting);
+      await r.engine.endCall();
+      r.stt.gate!.complete();
+      await starting;
+      expect(r.engine.state, CallState.idle);
+      expect(r.stt.listens, 0);
+      r.engine.dispose();
+    });
+
+    test('goodbye hands over the conversation and the next call is empty',
+        () async {
+      final r = Rig();
+      final ended = <List<Map<String, String>>>[];
+      r.engine.onConversationEnded = ended.add;
+      r.engine.sessionPrompt = 'ROLEPLAY';
+      await r.engine.start();
+      r.stt.emit('goodbye', finalResult: true);
+      await pumpEventQueue();
+      expect(ended.single, hasLength(2));
+      expect(r.engine.history, isEmpty);
+
+      await r.engine.start();
+      r.stt.emit('hello', finalResult: true);
+      await pumpEventQueue();
+      expect(r.ai.seen.last.map((m) => m['content']), ['hello']);
+      r.engine.dispose();
+    });
+
+    test('end call hands over the conversation exactly once', () async {
+      final r = Rig();
+      final ended = <List<Map<String, String>>>[];
+      r.engine.onConversationEnded = ended.add;
+      await r.engine.start();
+      r.stt.emit('hello', finalResult: true);
+      await pumpEventQueue();
+      await r.engine.endCall();
+      await r.engine.start();
+      expect(ended.single, hasLength(2));
+      r.engine.dispose();
+    });
+
+    test('after a failed turn, resume keeps the conversation and start clears',
+        () async {
+      final r = Rig();
+      final ended = <List<Map<String, String>>>[];
+      r.engine.onConversationEnded = ended.add;
+      r.engine.sessionPrompt = 'ROLEPLAY';
+      await r.engine.start();
+      r.ai.error = const LyraException(LyraErrorCode.noInternet, 'offline');
+      r.stt.emit('hello', finalResult: true);
+      await pumpEventQueue();
+      expect(r.engine.state, CallState.idle);
+
+      await r.engine.start(resume: true);
+      expect(r.engine.history, hasLength(1));
+      expect(r.engine.sessionPrompt, 'ROLEPLAY');
+      expect(ended, isEmpty);
+
+      await r.engine.endCall();
+      expect(ended, hasLength(1));
+      r.engine.dispose();
+    });
+
+    test('a new call drops a used practice prompt but keeps a fresh one',
+        () async {
+      final r = Rig();
+      r.engine.sessionPrompt = 'OLD';
+      await r.engine.start();
+      r.ai.error = const LyraException(LyraErrorCode.noInternet, 'offline');
+      r.stt.emit('hello', finalResult: true);
+      await pumpEventQueue();
+      await r.engine.start();
+      expect(r.engine.sessionPrompt, isEmpty);
+
+      await r.engine.endCall();
+      r.engine.sessionPrompt = 'NEW';
+      await r.engine.start();
+      expect(r.engine.sessionPrompt, 'NEW');
       r.engine.dispose();
     });
   });

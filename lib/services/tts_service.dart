@@ -264,30 +264,49 @@ class JustAudioSink implements AudioSink {
   final AudioPlayer _player;
   VoidCallback? _pending;
 
-  JustAudioSink({AudioPlayer? player}) : _player = player ?? AudioPlayer();
+  final Duration _playbackGrace;
 
+  JustAudioSink({
+    AudioPlayer? player,
+    Duration playbackGrace = const Duration(seconds: 10),
+  })  : _player = player ?? AudioPlayer(),
+        _playbackGrace = playbackGrace;
+
+  /// Plays [path] to the end. Returns early when [stop] is called and throws
+  /// when the player fails, so the caller can fall back to the phone voice.
   @override
   Future<void> playFile(String path) async {
     final done = Completer<void>();
-    late final StreamSubscription<PlayerState> sub;
-    sub = _player.playerStateStream.listen((s) {
-      if (!done.isCompleted &&
-          s.processingState == ProcessingState.completed) {
-        done.complete();
-      }
-    }, onError: (_) {
+    void finish() {
       if (!done.isCompleted) done.complete();
-    });
-    _pending = () {
-      if (!done.isCompleted) done.complete();
-    };
+    }
+
+    void fail(Object e) {
+      if (!done.isCompleted) done.completeError(e);
+    }
+
+    _pending = finish;
+    StreamSubscription<PlayerState>? sub;
     try {
       await _player.stop();
-      await _player.setFilePath(path);
-      await done.future;
+      final length = await _player.setFilePath(path);
+      if (done.isCompleted) return; // stopped while loading: stay silent
+      // Subscribe only once the new file is loaded. The stream replays its
+      // latest state, which until then is the previous reply's "completed".
+      sub = _player.playerStateStream.listen((s) {
+        if (s.processingState == ProcessingState.completed) finish();
+      }, onError: fail);
+      // Not awaited: play() may never complete if audio focus is refused, so
+      // the time limit below is what guarantees the turn moves on.
+      _player.play().catchError(fail);
+      await done.future.timeout(
+          (length ?? const Duration(minutes: 2)) + _playbackGrace);
+    } catch (_) {
+      _player.stop().ignore();
+      rethrow;
     } finally {
-      _pending = null;
-      await sub.cancel();
+      if (_pending == finish) _pending = null;
+      await sub?.cancel();
     }
   }
 

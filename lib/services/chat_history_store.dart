@@ -127,6 +127,34 @@ class ChatHistoryStore {
     return convo;
   }
 
+  /// Replaces the messages of a saved conversation, keeping its id, title and
+  /// createdAt. Returns false when the file no longer exists; storage errors
+  /// throw, so the caller can tell "deleted" from "try again".
+  Future<bool> updateMessages(
+      String id, List<Map<String, String>> messages) async {
+    final dirPath = await _dir;
+    final file = File('$dirPath/$id.json');
+    if (!await file.exists()) return false;
+    final old = ChatConversation.fromJson(
+        Map<String, dynamic>.from(jsonDecode(await file.readAsString())));
+    final updated = ChatConversation(
+      id: old.id,
+      title: old.title,
+      createdAt: old.createdAt,
+      updatedAt: DateTime.now(),
+      messages: messages,
+    );
+    final tmp = File('$dirPath/$id.json.tmp');
+    await tmp.writeAsString(jsonEncode(updated.toJson()), flush: true);
+    await tmp.rename(file.path);
+    final i = _conversations.indexWhere((c) => c.id == id);
+    if (i >= 0) {
+      _conversations[i] = updated;
+      _conversations.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
+    return true;
+  }
+
   /// Two saves started in the same clock tick used to pick the same filename
   /// and collide on rename. Ids stay plain microsecond integers — the stored
   /// format is unchanged — they are just nudged forward within a process.

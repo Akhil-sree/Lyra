@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'closing_phrase.dart';
 import 'lyra_error.dart';
 import 'openrouter_service.dart';
 import 'settings_store.dart';
@@ -83,7 +84,18 @@ class CallEngine extends ChangeNotifier {
   /// Practice mode set by the learning hub (roleplay / interview / story /
   /// pronunciation). Sent once as the opening instruction of the next call's
   /// first AI request, then stays in history naturally. Empty = free talk.
-  String sessionPrompt = '';
+  String get sessionPrompt => _sessionPrompt;
+  set sessionPrompt(String value) {
+    _sessionPrompt = value;
+    _sessionPromptUsed = false;
+  }
+
+  String _sessionPrompt = '';
+  bool _sessionPromptUsed = false;
+
+  /// Receives each finished conversation just before it is cleared, whether it
+  /// ended by button, by goodbye, or by starting a new call.
+  void Function(List<Map<String, String>> messages)? onConversationEnded;
 
   /// Local voice commands handled without an LLM round-trip or with a
   /// modified request. Static so tests can cover them without audio.
@@ -109,12 +121,6 @@ class CallEngine extends ChangeNotifier {
         t.contains('easier words') ||
         t.contains('easy english');
   }
-
-  static const _closingPhrases = [
-    'bye', 'goodbye', 'good bye', 'good night', 'goodnight',
-    'see you', 'talk later', 'talk to you later', 'stop conversation',
-    'end call', 'end the call',
-  ];
 
   TtsEngine get activeTts => _activeTts;
   bool get fishReady => _fishReady;
@@ -152,23 +158,56 @@ class CallEngine extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> start() async {
+  /// Starts a call with an empty conversation. [resume] keeps the current one,
+  /// for retrying after a failed turn.
+  Future<void> start({bool resume = false}) async {
+    // Ending the call (or starting another) bumps the turn id, which cancels
+    // this start at its next checkpoint instead of opening the mic afterwards.
+    final myStart = ++_turnId;
+    bool stale() => _disposed || myStart != _turnId;
+    if (!resume) {
+      _finishConversation();
+      if (_sessionPromptUsed) sessionPrompt = '';
+    }
     error = null;
     interrupted = false;
     // _setState notifies; a second notify here would rebuild the screen twice
     // for one state change.
     _setState(CallState.connecting);
     if (config == null || !config!.isConfigured) {
-      _setError('OpenRouter API key is missing. Open Settings and add your key.');
+      _failStart(
+          'OpenRouter API key is missing. Open Settings and add your key.');
       return;
     }
-    if (!await initSpeech()) {
-      _setError(
+    bool speechReady;
+    try {
+      speechReady = await initSpeech();
+    } catch (_) {
+      speechReady = false;
+    }
+    if (stale()) return;
+    if (!speechReady) {
+      _failStart(
           'Microphone/speech permission denied. Enable it in system settings to talk.');
       return;
     }
     await initTts();
+    if (stale()) return;
     await _listen();
+  }
+
+  /// A call that could not start goes back to idle, so it can be retried.
+  void _failStart(String message) {
+    error = message;
+    _setState(CallState.idle);
+  }
+
+  void _finishConversation() {
+    if (history.isNotEmpty) onConversationEnded?.call(List.of(history));
+    history.clear();
+    _lastReply = null;
+    slowSpeech = false;
+    simpleEnglish = false;
   }
 
   Future<void> _listen() async {
@@ -224,8 +263,7 @@ class CallEngine extends ChangeNotifier {
     final cancel = CancelToken();
     _turnCancel = cancel;
 
-    final lower = text.toLowerCase();
-    final closing = _closingPhrases.any((p) => lower.contains(p));
+    final closing = isClosingPhrase(text);
 
     // "Repeat that" replays the last reply locally: no LLM request, no
     // duplicate turn, history untouched.
@@ -259,6 +297,7 @@ class CallEngine extends ChangeNotifier {
       // Practice modes (roleplay/interview/story) open with one instruction
       // so the tutor stays in character from the first reply.
       if (sessionPrompt.trim().isNotEmpty && history.length <= 2) {
+        _sessionPromptUsed = true;
         aiHistory = [
           {'role': 'user', 'content': sessionPrompt.trim()},
           ...aiHistory,
@@ -297,6 +336,8 @@ class CallEngine extends ChangeNotifier {
 
     if (_disposed || myTurn != _turnId) return; // interrupted during playback
     if (endAfter) {
+      _finishConversation();
+      sessionPrompt = '';
       userMessage = null;
       lyraMessage = null;
       _setState(CallState.idle);
@@ -406,13 +447,12 @@ class CallEngine extends ChangeNotifier {
     _turnId++;
     _turnCancel?.cancel();
     _turnCancel = null;
-    slowSpeech = false;
-    simpleEnglish = false;
+    _finishConversation();
     sessionPrompt = '';
-    _lastReply = null;
+    final myEnd = _turnId;
     await _stt.stop();
     await _stopAllAudio();
-    history.clear();
+    if (_disposed || myEnd != _turnId) return; // a new call already started
     userMessage = null;
     lyraMessage = null;
     error = null;

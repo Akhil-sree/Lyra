@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import '../widgets/chalk_text.dart';
 import '../services/call_engine.dart';
+import '../services/call_recorder.dart';
 import '../services/chat_history_store.dart';
 import '../services/learning_profile.dart';
 import '../services/network_status_service.dart';
@@ -15,7 +16,11 @@ import 'learning_screen.dart';
 import 'settings_screen.dart';
 
 class CallScreen extends StatefulWidget {
-  const CallScreen({super.key});
+  const CallScreen({super.key, this.engine, this.chatStore});
+
+  /// Overrides for tests; production uses the real engine and storage.
+  final CallEngine? engine;
+  final ChatHistoryStore? chatStore;
 
   @override
   State<CallScreen> createState() => _CallScreenState();
@@ -23,26 +28,27 @@ class CallScreen extends StatefulWidget {
 
 class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  late final CallEngine _engine = CallEngine();
+  late final CallEngine _engine = widget.engine ?? CallEngine();
   late final SettingsStore _store = SettingsStore();
-  final ChatHistoryStore _chatStore = ChatHistoryStore();
+  late final CallRecorder _recorder = CallRecorder(
+      widget.chatStore ?? ChatHistoryStore(),
+      onNewMessages: _learnFrom);
   final NetworkStatusService _net = NetworkStatusService();
 
   NetStatus _netStatus = NetStatus.notConfigured;
   bool _probing = false;
-  bool _savedThisCall = false;
 
   /// Loaded once, reused by the start button: a secure-storage read in the tap
   /// handler is an await before the call can even begin.
   ApiConfig? _config;
 
   Timer? _autosaveDebounce;
-  Future<void>? _saveChain;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _engine.onConversationEnded = _recorder.finish;
     // The engine is a Listenable, but the screen does NOT setState on it.
     // Each engine-dependent block below wraps itself in a ListenableBuilder, so
     // a streaming transcript only rebuilds the transcript block instead of the
@@ -95,25 +101,13 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     _autosaveDebounce?.cancel();
     _autosaveDebounce = Timer(const Duration(milliseconds: 400), () {
       _autosaveDebounce = null;
-      if (_savedThisCall) return;
-      final msgs = List<Map<String, String>>.from(_engine.history);
-      if (msgs.isNotEmpty) _save(msgs);
+      if (_engine.history.isNotEmpty) _recorder.save(_engine.history);
     });
   }
 
-  /// Writes are chained, never run concurrently: a save requested while one is
-  /// in flight queues behind it instead of encoding the same file twice.
-  void _save(List<Map<String, String>> msgs) {
-    _saveChain = (_saveChain ?? Future<void>.value()).then((_) async {
-      await _chatStore.save(msgs);
-      if (mounted) setState(() => _savedThisCall = true);
-      // Fold the finished conversation into durable learning state
-      // (profile, error patterns, vocab candidates, streak). Best-effort:
-      // learning must never break history saving.
-      await _learnFrom(msgs);
-    });
-  }
-
+  /// Folds newly saved messages into durable learning state (profile, error
+  /// patterns, vocab candidates, streak). Best-effort: learning must never
+  /// break history saving.
   Future<void> _learnFrom(List<Map<String, String>> msgs) async {
     try {
       final profiles = LearnerProfileStore();
@@ -193,12 +187,11 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _toggleCall() async {
+  Future<void> _toggleCall({bool resume = false}) async {
     if (_engine.state == CallState.idle) {
-      _savedThisCall = false;
       _engine.config = _config ??= await _store.load();
       _refreshStatusInBackground(_engine.config!);
-      await _engine.start();
+      await _engine.start(resume: resume);
       if (!mounted) return;
       if (_engine.error != null) {
         showDialog(
@@ -219,19 +212,16 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         );
       }
     } else {
-      final msgs = List<Map<String, String>>.from(_engine.history);
-      await _engine.endCall();
-      // Persist after the UI has already settled; the write is chained, not
-      // awaited in the gesture handler.
-      if (msgs.isNotEmpty && !_savedThisCall) _save(msgs);
+      await _engine.endCall(); // saves through onConversationEnded
     }
   }
 
-  /// Retry = re-probe, then restart the call from scratch.
+  /// Retry = re-probe, then reopen the call, keeping the conversation so far.
   Future<void> _retry() async {
     _engine.clearMessages();
     await _refreshStatus();
-    if (!mounted) return;
+    // Still in a call (e.g. a voice warning): retrying must not hang it up.
+    if (!mounted || _engine.state != CallState.idle) return;
     if (_netStatus == NetStatus.offline) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(
@@ -240,7 +230,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       ));
       return;
     }
-    await _toggleCall();
+    await _toggleCall(resume: true);
   }
 
   void _openSettings() {
@@ -483,9 +473,12 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                                       : null,
                               child: _ChalkCircleButton(
                                 size: 100,
-                                enabled: _engine.state != CallState.idle,
+                                // Dimmed when there is nothing to interrupt.
+                                enabled:
+                                    _engine.state != CallState.connecting &&
+                                        _engine.state != CallState.listening,
                                 child: Icon(
-                                    _engine.state == CallState.listening
+                                    _engine.state == CallState.idle
                                         ? Icons.play_arrow_rounded
                                         : Icons.stop_rounded,
                                     color: Colors.white,
@@ -496,7 +489,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                             Transform.rotate(
                               angle: -0.026,
                               child: Text(
-                                  _engine.state == CallState.listening
+                                  _engine.state == CallState.idle
                                       ? 'start call'
                                       : 'interrupt',
                                   style: chalk(
