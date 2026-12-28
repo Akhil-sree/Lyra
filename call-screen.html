@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Call Screen — Chalkboard Design</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Caveat', cursive;
+    color: #FFFFFF;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 40px 20px;
+    background: linear-gradient(to bottom, #1F1F1F, #0D0D0D);
+    overflow-x: hidden;
+  }
+
+  /* ---------- 02:36 ---------- */
+  .call-duration {
+    font-size: 42px;
+    font-weight: 500;
+    letter-spacing: 4px;
+    opacity: 0.9;
+    text-shadow: 0 0 4px rgba(255,255,255,0.35);
+    transform: rotate(-1deg);
+    min-height: 50px;
+  }
+
+  /* ---------- Lyra ---------- */
+  .caller-name {
+    font-size: 96px;
+    font-weight: 700;
+    color: #FFFFFF;
+    text-shadow: 0 0 6px rgba(255,255,255,0.3);
+    transform: rotate(-1.5deg);
+    line-height: 1;
+    min-height: 100px;
+    transition: all 0.3s ease;
+  }
+
+  .underline {
+    width: 260px;
+    height: 14px;
+    margin-top: 2px;
+    transform: rotate(-1deg);
+  }
+
+  /* ---------- Pulsing ring ---------- */
+  .ring-wrap {
+    position: relative;
+    width: 130px;
+    height: 130px;
+    margin: 12px 0 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s ease;
+  }
+
+  .ring {
+    position: absolute;
+    width: 110px;
+    height: 110px;
+    border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.9);
+    box-shadow:
+      0 0 15px rgba(255,255,255,0.25),
+      inset 0 0 15px rgba(224,191,128,0.35);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  .ring::after {
+    content: "";
+    position: absolute;
+    inset: -14px;
+    border-radius: 50%;
+    border: 1.5px dashed rgba(240,240,15,0.25);
+    animation: expand 2s ease-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { box-shadow: 0 0 10px rgba(255,255,255,0.15), inset 0 0 10px rgba(224,191,128,0.25); }
+    50%      { box-shadow: 0 0 25px rgba(255,255,255,0.35), inset 0 0 20px rgba(224,191,128,0.5); }
+  }
+
+  @keyframes expand {
+    0%   { transform: scale(0.9); opacity: 0.6; }
+    100% { transform: scale(1.35); opacity: 0; }
+  }
+
+  .ring-wrap svg {
+    width: 44px;
+    height: 44px;
+    stroke: #FFFFFF;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 3px rgba(255,255,255,0.4));
+    transition: all 0.3s ease;
+  }
+
+  /* ---------- Listening... ---------- */
+  .listening {
+    font-size: 44px;
+    font-weight: 500;
+    color: #F5F2EA;
+    opacity: 0.55;
+    letter-spacing: 2px;
+    margin: 8px 0 30px;
+    text-shadow: 0 0 5px rgba(255,255,255,0.3);
+    transform: rotate(1deg);
+    animation: listenPulse 2.5s ease-in-out infinite;
+  }
+
+  @keyframes listenPulse {
+    0%, 100% { opacity: 0.3; }
+    50%      { opacity: 0.7; }
+  }
+
+  /* ---------- Buttons ---------- */
+  .buttons {
+    display: flex;
+    gap: 90px;
+  }
+
+  .btn-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .chalk-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+
+  .chalk-btn:hover  { transform: scale(1.07) rotate(-2deg); }
+  .chalk-btn:active { transform: scale(0.9); }
+
+  .chalk-btn svg {
+    width: 100px;
+    height: 100px;
+    filter: drop-shadow(0 0 3px rgba(255,255,255,0.3));
+    transition: all 0.2s ease;
+  }
+
+  .chalk-btn:active svg {
+    filter: drop-shadow(0 0 9px rgba(255,255,255,0.65));
+  }
+
+  .btn-label {
+    font-size: 30px;
+    font-weight: 500;
+    opacity: 0.8;
+    transform: rotate(-1.5deg);
+  }
+
+  /* ---------- Dialer ---------- */
+  .dialer-container {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    margin-top: 20px;
+  }
+
+  .dialer-container.active {
+    display: flex;
+  }
+
+  .dialer-input {
+    font-family: 'Caveat', cursive;
+    font-size: 48px;
+    font-weight: 700;
+    color: #FFFFFF;
+    background: transparent;
+    border: none;
+    border-bottom: 3px dashed rgba(255,255,255,0.3);
+    text-align: center;
+    width: 300px;
+    outline: none;
+    padding: 10px;
+    text-shadow: 0 0 6px rgba(255,255,255,0.3);
+    transform: rotate(-1deg);
+    caret-color: #F5F2EA;
+  }
+
+  .dialer-input::placeholder {
+    color: rgba(255,255,255,0.3);
+    font-size: 36px;
+  }
+
+  .dialer-input:focus {
+    border-bottom-color: rgba(255,255,255,0.6);
+  }
+
+  .numpad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 15px;
+    max-width: 280px;
+  }
+
+  .num-btn {
+    font-family: 'Caveat', cursive;
+    font-size: 42px;
+    font-weight: 700;
+    color: #FFFFFF;
+    background: rgba(255,255,255,0.05);
+    border: 2px dashed rgba(255,255,255,0.2);
+    border-radius: 50%;
+    width: 70px;
+    height: 70px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .num-btn:hover {
+    background: rgba(255,255,255,0.1);
+    border-color: rgba(255,255,255,0.4);
+    transform: scale(1.05);
+  }
+
+  .num-btn:active {
+    transform: scale(0.9);
+    background: rgba(255,255,255,0.15);
+  }
+
+  /* ---------- Status ---------- */
+  .status-text {
+    font-size: 32px;
+    opacity: 0.7;
+    margin: 10px 0;
+    min-height: 40px;
+    transform: rotate(-0.5deg);
+  }
+
+  /* ---------- Contacts List ---------- */
+  .contacts-container {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 15px;
+    margin-top: 20px;
+    max-height: 400px;
+    overflow-y: auto;
+    padding: 0 20px;
+  }
+
+  .contacts-container.active {
+    display: flex;
+  }
+
+  .contact-item {
+    font-size: 36px;
+    padding: 12px 24px;
+    background: rgba(255,255,255,0.05);
+    border: 2px dashed rgba(255,255,255,0.2);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    width: 250px;
+    text-align: center;
+  }
+
+  .contact-item:hover {
+    background: rgba(255,255,255,0.1);
+    border-color: rgba(255,255,255,0.4);
+    transform: scale(1.02);
+  }
+
+  /* ---------- Call Log ---------- */
+  .call-log {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+
+  .call-log.active {
+    display: flex;
+  }
+
+  .call-log-item {
+    font-size: 28px;
+    opacity: 0.7;
+    padding: 8px 16px;
+  }
+
+  /* ---------- State Classes ---------- */
+  body.idle .ring-wrap { opacity: 0.5; }
+  body.idle .listening { animation: none; opacity: 0.3; }
+  body.calling .ring { animation: pulse 1s ease-in-out infinite; }
+  body.calling .ring::after { animation: expand 1s ease-out infinite; }
+  body.connected .ring { border-color: rgba(100,255,100,0.8); }
+  body.connected .listening { color: rgba(100,255,100,0.8); animation: none; opacity: 0.8; }
+
+  /* faint chalk dust on board */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 240px 80px at 20% 12%, rgba(255,255,255,0.04), transparent),
+      radial-gradient(ellipse 300px 90px at 78% 85%, rgba(255,255,255,0.035), transparent);
+    pointer-events: none;
+    z-index: 0;
+  }
+</style>
+</head>
+<body class="idle">
+
+  <!-- shared rough-chalk filter -->
+  <svg width="0" height="0" style="position:absolute;">
+    <defs>
+      <filter id="chalkRough">
+        <feTurbulence type="fractalNoise" baseFrequency="0.12" numOctaves="4" seed="7" result="noise"/>
+        <feDisplacementMap in="SourceGraphic" in2="noise" scale="3"/>
+        <feGaussianBlur stdDeviation="0.3"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <!-- 02:36 -->
+  <div class="call-duration" id="callDuration">00:00</div>
+
+  <!-- Lyra -->
+  <div class="caller-name" id="callerName">Lyra</div>
+  <svg class="underline" viewBox="0 0 260 14">
+    <path d="M4 8 Q 35 2, 70 7 T 140 6 T 210 8 T 256 5"
+          stroke="#FFFFFF" stroke-width="2.5" fill="none"
+          stroke-linecap="round" opacity="0.7" filter="url(#chalkRough)"/>
+  </svg>
+
+  <!-- Pulsing ring with phone icon -->
+  <div class="ring-wrap" id="ringWrap">
+    <div class="ring"></div>
+    <svg viewBox="0 0 24 24" id="phoneIcon">
+      <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9z"/>
+    </svg>
+  </div>
+
+  <!-- Listening... -->
+  <div class="listening" id="listeningText">Ready</div>
+
+  <!-- Status -->
+  <div class="status-text" id="statusText"></div>
+
+  <!-- Buttons -->
+  <div class="buttons" id="mainButtons">
+    <!-- END CALL -->
+    <div class="btn-col">
+      <button class="chalk-btn" id="endCallBtn" aria-label="End call">
+        <svg viewBox="0 0 100 100">
+          <defs>
+            <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" y1="0" x2="0" y2="7" stroke="#FFFFFF" stroke-width="2" opacity="0.5"/>
+            </pattern>
+            <clipPath id="clipEnd">
+              <circle cx="50" cy="50" r="40"/>
+            </clipPath>
+          </defs>
+          <circle cx="50" cy="50" r="40" fill="url(#hatch)"/>
+          <g clip-path="url(#clipEnd)" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" opacity="0.45" filter="url(#chalkRough)">
+            <line x1="18" y1="52" x2="52" y2="18"/>
+            <line x1="22" y1="62" x2="62" y2="22"/>
+            <line x1="26" y1="72" x2="72" y2="26"/>
+            <line x1="32" y1="80" x2="80" y2="32"/>
+            <line x1="40" y1="86" x2="86" y2="40"/>
+            <line x1="50" y1="90" x2="90" y2="50"/>
+            <line x1="60" y1="92" x2="92" y2="60"/>
+          </g>
+          <path d="M50 9 C 74 9, 92 27, 91 51 C 90 75, 72 92, 49 91 C 25 90, 8 72, 9 49 C 10 26, 27 9, 50 9 Z" stroke="#FFFFFF" stroke-width="3.5" fill="none" stroke-linecap="round" filter="url(#chalkRough)"/>
+          <g transform="rotate(135 50 50)" filter="url(#chalkRough)">
+            <path d="M73 59 C 73 62, 71 65, 67 65 C 58 65, 42 65, 33 65 C 29 65, 27 62, 27 59 C 27 55, 29 52, 32 52 C 35 52, 39 53, 42 54 L 45 58 L 55 58 L 58 54 C 61 53, 65 52, 68 52 C 71 52, 73 55, 73 59 Z" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+          </g>
+        </svg>
+      </button>
+      <div class="btn-label">end call</div>
+    </div>
+
+    <!-- START CALL -->
+    <div class="btn-col">
+      <button class="chalk-btn" id="startCallBtn" aria-label="Start call">
+        <svg viewBox="0 0 100 100">
+          <defs>
+            <clipPath id="clipStart">
+              <circle cx="50" cy="50" r="40"/>
+            </clipPath>
+          </defs>
+          <circle cx="50" cy="50" r="40" fill="url(#hatch)"/>
+          <g clip-path="url(#clipStart)" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" opacity="0.45" filter="url(#chalkRough)">
+            <line x1="18" y1="52" x2="52" y2="18"/>
+            <line x1="22" y1="62" x2="62" y2="22"/>
+            <line x1="26" y1="72" x2="72" y2="26"/>
+            <line x1="32" y1="80" x2="80" y2="32"/>
+            <line x1="40" y1="86" x2="86" y2="40"/>
+            <line x1="50" y1="90" x2="90" y2="50"/>
+            <line x1="60" y1="92" x2="92" y2="60"/>
+          </g>
+          <path d="M50 9 C 74 9, 92 27, 91 51 C 90 75, 72 92, 49 91 C 25 90, 8 72, 9 49 C 10 26, 27 9, 50 9 Z" stroke="#FFFFFF" stroke-width="3.5" fill="none" stroke-linecap="round" filter="url(#chalkRough)"/>
+          <path d="M42 34 C 50 39, 58 44, 65 49 C 58 54, 50 60, 42 66 C 41 55, 41 45, 42 34 Z" stroke="#FFFFFF" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round" filter="url(#chalkRough)"/>
+        </svg>
+      </button>
+      <div class="btn-label">start call</div>
+    </div>
+  </div>
+
+  <!-- Dialer -->
+  <div class="dialer-container" id="dialer">
+    <input type="tel" class="dialer-input" id="dialerInput" placeholder="Enter number" maxlength="15" autocomplete="off">
+    <div class="numpad">
+      <button class="num-btn" data-num="1">1</button>
+      <button class="num-btn" data-num="2">2</button>
+      <button class="num-btn" data-num="3">3</button>
+      <button class="num-btn" data-num="4">4</button>
+      <button class="num-btn" data-num="5">5</button>
+      <button class="num-btn" data-num="6">6</button>
+      <button class="num-btn" data-num="7">7</button>
+      <button class="num-btn" data-num="8">8</button>
+      <button class="num-btn" data-num="9">9</button>
+      <button class="num-btn" data-num="*">*</button>
+      <button class="num-btn" data-num="0">0</button>
+      <button class="num-btn" data-num="#">#</button>
+    </div>
+    <button class="chalk-btn" id="dialBtn" aria-label="Dial">
+      <svg viewBox="0 0 100 100" style="width:70px;height:70px;">
+        <circle cx="50" cy="50" r="40" fill="url(#hatch)"/>
+        <path d="M50 9 C 74 9, 92 27, 91 51 C 90 75, 72 92, 49 91 C 25 90, 8 72, 9 49 C 10 26, 27 9, 50 9 Z" stroke="#FFFFFF" stroke-width="3.5" fill="none" stroke-linecap="round" filter="url(#chalkRough)"/>
+        <g transform="rotate(0 50 50)" filter="url(#chalkRough)">
+          <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9z" stroke="#FFFFFF" stroke-width="2.5" fill="none"/>
+        </g>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Contacts -->
+  <div class="contacts-container" id="contacts">
+    <div class="contact-item" data-name="Lyra" data-number="1234567890">Lyra</div>
+    <div class="contact-item" data-name="Mom" data-number="9876543210">Mom</div>
+    <div class="contact-item" data-name="Dad" data-number="5551234567">Dad</div>
+    <div class="contact-item" data-name="Alex" data-number="5559876543">Alex</div>
+  </div>
+
+  <!-- Call Log -->
+  <div class="call-log" id="callLog"></div>
+
+  <script>
+    // State
+    const state = {
+      callState: 'idle', // idle, dialing, calling, connected
+      currentNumber: '',
+      currentName: '',
+      callDuration: 0,
+      callTimer: null,
+      contacts: JSON.parse(localStorage.getItem('contacts') || '[]'),
+      callLog: JSON.parse(localStorage.getItem('callLog') || '[]')
+    };
+
+    // Elements
+    const els = {
+      duration: document.getElementById('callDuration'),
+      name: document.getElementById('callerName'),
+      listening: document.getElementById('listeningText'),
+      status: document.getElementById('statusText'),
+      dialer: document.getElementById('dialer'),
+      dialerInput: document.getElementById('dialerInput'),
+      contacts: document.getElementById('contacts'),
+      callLog: document.getElementById('callLog'),
+      mainButtons: document.getElementById('mainButtons'),
+      startCallBtn: document.getElementById('startCallBtn'),
+      endCallBtn: document.getElementById('endCallBtn'),
+      dialBtn: document.getElementById('dialBtn'),
+      ringWrap: document.getElementById('ringWrap')
+    };
+
+    // Init
+    function init() {
+      renderContacts();
+      renderCallLog();
+      setupEventListeners();
+      document.body.classList.add('idle');
+      els.listening.textContent = 'Ready';
+      els.name.textContent = 'Lyra';
+    }
+
+    // Event Listeners
+    function setupEventListeners() {
+      // Start Call - show dialer
+      els.startCallBtn.addEventListener('click', () => {
+        if (state.callState === 'idle') {
+          showDialer();
+        }
+      });
+
+      // End Call
+      els.endCallBtn.addEventListener('click', () => {
+        if (state.callState !== 'idle') {
+          endCall();
+        }
+      });
+
+      // Numpad buttons
+      document.querySelectorAll('.num-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const num = btn.dataset.num;
+          appendToDialer(num);
+        });
+      });
+
+      // Dial button
+      els.dialBtn.addEventListener('click', () => {
+        const number = els.dialerInput.value.trim();
+        if (number) {
+          initiateCall(number);
+        }
+      });
+
+      // Physical keyboard input
+      els.dialerInput.addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/[^0-9*#]/g, '');
+      });
+
+      // Contact clicks
+      els.contacts.addEventListener('click', (e) => {
+        const item = e.target.closest('.contact-item');
+        if (item) {
+          const name = item.dataset.name;
+          const number = item.dataset.number;
+          initiateCall(number, name);
+        }
+      });
+
+      // Keyboard shortcuts
+      document.addEventListener('keydown', (e) => {
+        if (state.callState === 'idle') {
+          if (e.key === 'Enter') {
+            showDialer();
+          }
+        } else if (state.callState === 'connected') {
+          if (e.key === 'Escape') {
+            endCall();
+          }
+        }
+
+        // Allow number keys when dialer is visible
+        if (els.dialer.classList.contains('active')) {
+          if (/^[0-9*#]$/.test(e.key)) {
+            appendToDialer(e.key);
+          } else if (e.key === 'Enter') {
+            const number = els.dialerInput.value.trim();
+            if (number) {
+              initiateCall(number);
+            }
+          } else if (e.key === 'Backspace') {
+            els.dialerInput.value = els.dialerInput.value.slice(0, -1);
+          } else if (e.key === 'Escape') {
+            hideDialer();
+          }
+        }
+      });
+    }
+
+    // Show/Hide Dialer
+    function showDialer() {
+      els.dialer.classList.add('active');
+      els.contacts.classList.remove('active');
+      els.callLog.classList.remove('active');
+      els.dialerInput.value = '';
+      els.dialerInput.focus();
+      els.listening.textContent = 'Dialing...';
+    }
+
+    function hideDialer() {
+      els.dialer.classList.remove('active');
+      els.listening.textContent = 'Ready';
+    }
+
+    // Append to dialer
+    function appendToDialer(num) {
+      if (els.dialerInput.value.length < 15) {
+        els.dialerInput.value += num;
+      }
+    }
+
+    // Render contacts
+    function renderContacts() {
+      const defaultContacts = [
+        { name: 'Lyra', number: '1234567890' },
+        { name: 'Mom', number: '9876543210' },
+        { name: 'Dad', number: '5551234567' },
+        { name: 'Alex', number: '5559876543' }
+      ];
+
+      const contacts = [...defaultContacts, ...state.contacts];
+      els.contacts.innerHTML = contacts.map(c => 
+        `<div class="contact-item" data-name="${c.name}" data-number="${c.number}">${c.name}</div>`
+      ).join('');
+    }
+
+    // Render call log
+    function renderCallLog() {
+      if (state.callLog.length === 0) {
+        els.callLog.innerHTML = '<div class="call-log-item">No recent calls</div>';
+      } else {
+        els.callLog.innerHTML = state.callLog.slice(0, 5).map(log => 
+          `<div class="call-log-item">${log.name || log.number} - ${log.duration}</div>`
+        ).join('');
+      }
+    }
+
+    // Initiate call
+    function initiateCall(number, name = null) {
+      state.callState = 'dialing';
+      state.currentNumber = number;
+      state.currentName = name || findContactName(number);
+      state.callDuration = 0;
+
+      // Update UI
+      document.body.classList.remove('idle');
+      document.body.classList.add('calling');
+      els.name.textContent = state.currentName || formatNumber(number);
+      els.listening.textContent = 'Calling...';
+      els.status.textContent = '';
+      els.dialer.classList.remove('active');
+
+      // Simulate connection after 2 seconds
+      setTimeout(() => {
+        if (state.callState === 'dialing') {
+          connectCall();
+        }
+      }, 2000);
+    }
+
+    // Connect call
+    function connectCall() {
+      state.callState = 'connected';
+      document.body.classList.remove('calling');
+      document.body.classList.add('connected');
+      els.listening.textContent = 'Connected';
+
+      // Start timer
+      state.callTimer = setInterval(() => {
+        state.callDuration++;
+        els.duration.textContent = formatDuration(state.callDuration);
+      }, 1000);
+    }
+
+    // End call
+    function endCall() {
+      if (state.callTimer) {
+        clearInterval(state.callTimer);
+        state.callTimer = null;
+      }
+
+      // Log call
+      if (state.callDuration > 0) {
+        state.callLog.unshift({
+          name: state.currentName,
+          number: state.currentNumber,
+          duration: formatDuration(state.callDuration),
+          timestamp: Date.now()
+        });
+        localStorage.setItem('callLog', JSON.stringify(state.callLog));
+      }
+
+      // Reset state
+      state.callState = 'idle';
+      state.currentNumber = '';
+      state.currentName = '';
+      state.callDuration = 0;
+
+      // Reset UI
+      document.body.classList.remove('calling', 'connected');
+      document.body.classList.add('idle');
+      els.duration.textContent = '00:00';
+      els.name.textContent = 'Lyra';
+      els.listening.textContent = 'Ready';
+      els.status.textContent = 'Call ended';
+
+      renderCallLog();
+
+      setTimeout(() => {
+        els.status.textContent = '';
+      }, 2000);
+    }
+
+    // Find contact name
+    function findContactName(number) {
+      const defaultContacts = [
+        { name: 'Lyra', number: '1234567890' },
+        { name: 'Mom', number: '9876543210' },
+        { name: 'Dad', number: '5551234567' },
+        { name: 'Alex', number: '5559876543' }
+      ];
+      const allContacts = [...defaultContacts, ...state.contacts];
+      const contact = allContacts.find(c => c.number === number);
+      return contact ? contact.name : null;
+    }
+
+    // Format number
+    function formatNumber(num) {
+      return num.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3');
+    }
+
+    // Format duration
+    function formatDuration(seconds) {
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
+
+    // Initialize
+    init();
+  </script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+<key>NSSpeechRecognitionUsageDescription</key>
+<string>Lyra listens to your speech so it can respond to you in conversation.</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>Lyra needs microphone access to hear you speak.</string>
