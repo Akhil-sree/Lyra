@@ -42,6 +42,10 @@ class OpenRouterDirectService implements AiService {
   final Duration _retryMax;
   final int _maxRetries;
 
+  /// Limit for one reply across every retry and fallback profile. Without it a
+  /// slow provider could leave the learner on "Thinking" for minutes.
+  final Duration _totalBudget;
+
   OpenRouterDirectService({
     http.Client? client,
     Random? rng,
@@ -50,13 +54,15 @@ class OpenRouterDirectService implements AiService {
     Duration retryBase = const Duration(seconds: 1),
     Duration retryMax = const Duration(seconds: 8),
     int maxRetries = 2,
+    Duration totalBudget = const Duration(seconds: 60),
   })  : _injected = client,
         _rng = rng ?? Random(),
         _timeout = timeout,
         _connectTimeout = connectTimeout,
         _retryBase = retryBase,
         _retryMax = retryMax,
-        _maxRetries = maxRetries < 0 ? 0 : maxRetries;
+        _maxRetries = maxRetries < 0 ? 0 : maxRetries,
+        _totalBudget = totalBudget;
 
   static const double temperature = 0.9;
   static const int maxTokens = 256;
@@ -75,9 +81,11 @@ class OpenRouterDirectService implements AiService {
       ...?fallbacks?.where((c) => c.isConfigured && c.apiKey != config.apiKey),
     ];
     LyraException? lastError;
+    final clock = Stopwatch()..start();
     for (final profile in profiles) {
+      if (lastError != null && clock.elapsed >= _totalBudget) break;
       try {
-        return await _send(profile, messages, cancel);
+        return await _send(profile, messages, cancel, clock);
       } on LyraException catch (e) {
         if (e.code == LyraErrorCode.cancelled) rethrow;
         lastError = e;
@@ -93,6 +101,7 @@ class OpenRouterDirectService implements AiService {
     ApiConfig config,
     List<Map<String, String>> messages,
     CancelToken? cancel,
+    Stopwatch clock,
   ) async {
     if (!config.isConfigured) {
       throw const LyraException(LyraErrorCode.openRouterNotConfigured,
@@ -110,23 +119,28 @@ class OpenRouterDirectService implements AiService {
       _throwIfCancelled(cancel);
       if (attempt > 0) {
         _log('retry attempt=$attempt model=$model');
-        await Future.delayed(_backoff(attempt), () => cancel?.isCancelled == true);
+        await Future.delayed(_backoff(attempt));
         _throwIfCancelled(cancel);
       }
+      final left = _totalBudget - clock.elapsed;
+      if (left <= Duration.zero) break;
       final started = DateTime.now();
       _log('request_start model=$model turns=${turns.length} attempt=$attempt');
       try {
-        final res = await _post(config, model, turns, cancel).timeout(_timeout);
+        final res = await _post(
+            config, model, turns, cancel, left < _timeout ? left : _timeout);
         _throwIfCancelled(cancel);
         final ms = DateTime.now().difference(started).inMilliseconds;
-        if (res.statusCode >= 200 && res.statusCode < 300) {
+        // OpenRouter also reports upstream failures as 200 + {"error": ...}.
+        final status = _effectiveStatus(res);
+        if (status >= 200 && status < 300) {
           final reply = _parseReply(res);
           _log('reply_ok model=$model status=${res.statusCode} ms=$ms');
           return reply;
         }
-        _log('http_error status=${res.statusCode} model=$model ms=$ms');
-        lastError = _httpError(res);
-        if (!_isRetryable(res.statusCode)) throw lastError;
+        _log('http_error status=$status model=$model ms=$ms');
+        lastError = _httpError(res, status);
+        if (!_isRetryable(status)) throw lastError;
       } on TimeoutException {
         lastError = const LyraException(LyraErrorCode.openRouterTimeout,
             'OpenRouter took too long to answer. Try again.');
@@ -136,6 +150,9 @@ class OpenRouterDirectService implements AiService {
         // one, so it says the thing it can actually observe.
         lastError = const LyraException(LyraErrorCode.noInternet,
             'Internet connection unavailable. Check Wi-Fi or mobile data.');
+      } on TlsException {
+        lastError = const LyraException(LyraErrorCode.noInternet,
+            'No secure connection to OpenRouter. If this Wi-Fi has a sign-in page, sign in first.');
       } on http.ClientException {
         lastError = const LyraException(LyraErrorCode.noInternet,
             'Internet connection unavailable. Check Wi-Fi or mobile data.');
@@ -167,6 +184,7 @@ class OpenRouterDirectService implements AiService {
     String model,
     List<Map<String, String>> turns,
     CancelToken? cancel,
+    Duration limit,
   ) async {
     final body = <String, Object?>{
       'model': model,
@@ -190,8 +208,11 @@ class OpenRouterDirectService implements AiService {
     final client = _injected ?? _newClient();
     cancel?.attach(client);
     try {
-      final streamed = await client.send(request);
-      return await http.Response.fromStream(streamed);
+      // Timed out here, not in the caller, so `finally` also closes the socket.
+      return await client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(limit);
     } finally {
       cancel?.detach();
       if (_injected == null) client.close();
@@ -200,19 +221,36 @@ class OpenRouterDirectService implements AiService {
 
   /// ponytail: Dart's HttpClient has no connection-pool timeout, so
   /// connectionTimeout is the closest knob to the connect/pool phase. The
-  /// request/read budget is enforced by the caller's `.timeout(_timeout)`.
+  /// request/read budget is enforced by the timeout in [_post].
   http.Client _newClient() => IOClient(HttpClient()
     ..connectionTimeout = _connectTimeout
     ..idleTimeout = _timeout);
 
   String _parseReply(http.Response res) {
     final data = jsonDecode(utf8.decode(res.bodyBytes));
-    final choices = (data as Map)['choices'];
+    if (data is! Map) throw const FormatException('not an object');
+    final choices = data['choices'];
     if (choices is! List || choices.isEmpty) return _replyFallback;
-    final message = (choices.first as Map)['message'];
+    final first = choices.first;
+    final message = first is Map ? first['message'] : null;
     final content = message is Map ? _text(message['content']) : '';
     if (content.trim().isEmpty) return _replyFallback;
     return content.trim();
+  }
+
+  /// The HTTP status, or the provider's own code when a 200 carries an error
+  /// instead of a reply.
+  static int _effectiveStatus(http.Response res) {
+    if (res.statusCode < 200 || res.statusCode >= 300) return res.statusCode;
+    try {
+      final data = jsonDecode(utf8.decode(res.bodyBytes));
+      if (data is Map && data['error'] != null && data['choices'] == null) {
+        final error = data['error'];
+        final code = error is Map ? int.tryParse('${error['code']}') : null;
+        return code != null && code >= 400 && code < 600 ? code : 502;
+      }
+    } catch (_) {} // malformed bodies are handled by _parseReply
+    return res.statusCode;
   }
 
   /// OpenAI-style content is a string, but some gateways send content parts.
@@ -228,9 +266,9 @@ class OpenRouterDirectService implements AiService {
     return '';
   }
 
-  LyraException _httpError(http.Response res) {
+  LyraException _httpError(http.Response res, int status) {
     final detail = _detail(res);
-    switch (res.statusCode) {
+    switch (status) {
       case 401:
       case 403:
         return LyraException(LyraErrorCode.openRouterAuth,
@@ -249,12 +287,12 @@ class OpenRouterDirectService implements AiService {
         return const LyraException(LyraErrorCode.openRouterTimeout,
             'OpenRouter took too long to answer. Try again.');
     }
-    if (res.statusCode >= 500) {
+    if (status >= 500) {
       return const LyraException(LyraErrorCode.openRouterUnavailable,
           'OpenRouter is temporarily unavailable. Try again shortly.');
     }
     return LyraException(LyraErrorCode.openRouterBadRequest,
-        detail.isEmpty ? 'OpenRouter returned ${res.statusCode}.' : detail);
+        detail.isEmpty ? 'OpenRouter returned $status.' : detail);
   }
 
   /// Provider error text, truncated. Never includes request headers, so it

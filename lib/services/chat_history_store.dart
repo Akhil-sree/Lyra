@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'safe_file.dart';
+
 class ChatConversation {
   final String id;
   final String title;
@@ -116,11 +118,8 @@ class ChatHistoryStore {
       updatedAt: now,
       messages: messages,
     );
-    final target = File('$dirPath/$id.json');
-    final tmp = File('$dirPath/$id.json.tmp');
-    await tmp.writeAsString(jsonEncode(convo.toJson()), flush: true);
-    if (await target.exists()) await target.delete();
-    await tmp.rename(target.path);
+    await writeFileAtomically(
+        '$dirPath/$id.json', jsonEncode(convo.toJson()));
 
     _conversations.insert(0, convo);
     await _trim(dirPath);
@@ -144,9 +143,7 @@ class ChatHistoryStore {
       updatedAt: DateTime.now(),
       messages: messages,
     );
-    final tmp = File('$dirPath/$id.json.tmp');
-    await tmp.writeAsString(jsonEncode(updated.toJson()), flush: true);
-    await tmp.rename(file.path);
+    await writeFileAtomically(file.path, jsonEncode(updated.toJson()));
     final i = _conversations.indexWhere((c) => c.id == id);
     if (i >= 0) {
       _conversations[i] = updated;
@@ -223,9 +220,7 @@ class ChatHistoryStore {
         updatedAt: now,
         messages: convo.messages,
       );
-      final tmp = File('$dirPath/$safe.json.tmp');
-      await tmp.writeAsString(jsonEncode(updated.toJson()), flush: true);
-      await tmp.rename(file.path);
+      await writeFileAtomically(file.path, jsonEncode(updated.toJson()));
       final i = _conversations.indexWhere((c) => c.id == id);
       if (i >= 0) {
         _conversations[i] = updated;

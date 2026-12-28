@@ -49,8 +49,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    final configs = await widget.store.loadAll();
-    final idx = await widget.store.loadActiveIndex();
+    var configs = <ApiConfig>[];
+    var idx = 0;
+    var readable = true;
+    try {
+      configs = await widget.store.loadAll();
+      idx = await widget.store.loadActiveIndex();
+    } catch (_) {
+      readable = false;
+    }
     LearnerProfile profile = const LearnerProfile();
     try {
       profile = await LearnerProfileStore().load();
@@ -58,6 +65,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() {
       _configs = configs;
+      if (!readable) {
+        _error = 'Saved settings could not be read. Reopen this screen before saving.';
+      }
       _activeIndex = configs.isEmpty ? 0 : idx.clamp(0, configs.length - 1);
       _feedback = profile.feedbackStyle;
       _level = profile.estimatedLevel;
@@ -147,7 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } else {
       _configs.add(c);
     }
-    await widget.store.saveAll(_configs, _activeIndex);
+    if (!await _persist()) return;
     // Learning prefs save with the same button: one Save, everything stored.
     try {
       final store = LearnerProfileStore();
@@ -166,6 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         goals: goals,
       ));
     } catch (_) {}
+    if (!mounted) return;
     setState(() {
       _error = null;
       _saved = true;
@@ -192,13 +203,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _activeIndex = _activeIndex.clamp(0, _configs.length - 1);
       _loadField(_activeIndex);
     }
-    await widget.store.saveAll(_configs, _activeIndex);
+    await _persist();
   }
 
   Future<void> _select(int i) async {
     setState(() => _activeIndex = i);
     _loadField(i);
-    await widget.store.saveAll(_configs, _activeIndex);
+    await _persist();
+  }
+
+  /// Never reports "saved" when secure storage refused the write.
+  Future<bool> _persist() async {
+    try {
+      await widget.store.saveAll(_configs, _activeIndex);
+      return true;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _error = 'Settings could not be saved on this phone. Try again.';
+          _saved = false;
+        });
+      }
+      return false;
+    }
   }
 
   /// One real request to OpenRouter, only when the user asks for it.

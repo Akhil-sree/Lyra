@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'safe_file.dart';
+
 /// Vocabulary memory with spaced repetition.
 ///
 /// Only useful words are stored: callers (conversation observer, user save)
@@ -180,26 +182,21 @@ class VocabularyStore {
 
   Future<List<VocabEntry>> load() async {
     try {
-      final f = File('${await _dir}/vocab.json');
-      if (!await f.exists()) return [];
-      final list = jsonDecode(await f.readAsString()) as List;
-      return list
-          .map((e) => VocabEntry.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
+      return await readJsonFile(
+              '${await _dir}/vocab.json',
+              (j) => (j as List)
+                  .map((e) =>
+                      VocabEntry.fromJson(Map<String, dynamic>.from(e as Map)))
+                  .toList()) ??
+          [];
     } catch (_) {
       return [];
     }
   }
 
   Future<void> _saveAll(List<VocabEntry> entries) async {
-    final dir = await _dir;
-    final tmp = File('$dir/vocab.json.tmp');
-    final target = File('$dir/vocab.json');
-    await tmp.writeAsString(
-        jsonEncode(entries.map((e) => e.toJson()).toList()),
-        flush: true);
-    if (await target.exists()) await target.delete();
-    await tmp.rename(target.path);
+    await writeFileAtomically('${await _dir}/vocab.json',
+        jsonEncode(entries.map((e) => e.toJson()).toList()));
   }
 
   /// Insert if new (case-insensitive). Returns true when actually added.
@@ -237,8 +234,7 @@ class VocabularyStore {
 
   Future<void> clear() async {
     try {
-      final f = File('${await _dir}/vocab.json');
-      if (await f.exists()) await f.delete();
+      await deleteFileAndCopies('${await _dir}/vocab.json');
     } catch (_) {}
   }
 }

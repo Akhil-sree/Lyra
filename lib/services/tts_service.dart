@@ -203,8 +203,20 @@ class FishSpeechTtsService implements TtsService {
 class AndroidTtsService implements TtsService {
   FlutterTts? _tts;
   final FlutterTts? _injected;
+  final Duration _prepareLimit;
+  final Duration Function(String text, double rate) _speakLimit;
 
-  AndroidTtsService({FlutterTts? tts}) : _injected = tts;
+  AndroidTtsService({
+    FlutterTts? tts,
+    Duration prepareLimit = const Duration(seconds: 5),
+    Duration Function(String text, double rate) speakLimit = _defaultSpeakLimit,
+  })  : _injected = tts,
+        _prepareLimit = prepareLimit,
+        _speakLimit = speakLimit;
+
+  /// About three times the normal speaking time, so only a stuck engine hits it.
+  static Duration _defaultSpeakLimit(String text, double rate) => Duration(
+      milliseconds: 15000 + (text.length * 200 * 0.48 / rate).round());
 
   @override
   String get label => 'flutter_tts';
@@ -212,12 +224,18 @@ class AndroidTtsService implements TtsService {
   @override
   Future<bool> prepare(ApiConfig config) async {
     _tts ??= _injected ?? FlutterTts();
+    final tts = _tts!;
     try {
-      await _tts!.setLanguage(config.language);
-      await _tts!.setSpeechRate(config.speechRate);
-      await _tts!.setPitch(1.15);
-      await _tts!.setVolume(1.0);
-      await _tts!.awaitSpeakCompletion(true);
+      // The plugin queues calls until an engine binds, which never happens on
+      // a phone without one, so the call must not wait on it forever.
+      await () async {
+        await tts.setLanguage(config.language);
+        await tts.setSpeechRate(config.speechRate);
+        await tts.setPitch(1.15);
+        await tts.setVolume(1.0);
+        await tts.awaitSpeakCompletion(true);
+      }()
+          .timeout(_prepareLimit);
       return true;
     } catch (_) {
       return false;
@@ -229,10 +247,13 @@ class AndroidTtsService implements TtsService {
     final tts = _tts;
     if (tts == null || text.trim().isEmpty) return TtsOutcome.failed;
     try {
-      await tts.speak(text);
-      return TtsOutcome.spoken;
+      final result =
+          await tts.speak(text).timeout(_speakLimit(text, config.speechRate));
+      // 0 is the plugin's failure code; other platforms may return null.
+      return result == 0 ? TtsOutcome.failed : TtsOutcome.spoken;
     } catch (e) {
       _log('android_tts_error reason=${e.runtimeType}');
+      tts.stop().ignore();
       return TtsOutcome.failed;
     }
   }

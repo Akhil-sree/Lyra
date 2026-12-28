@@ -33,10 +33,13 @@ def _err(request_id: str, code: str, message: str, status: int) -> JSONResponse:
 
 
 def _client_ip(request: Request) -> str:
-    # X-Forwarded-For only trusted when behind your own proxy/LB (see README).
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
+    # The last entry is the one our own proxy added; earlier ones are whatever
+    # the client claimed.
+    if settings.trust_proxy:
+        fwd = request.headers.get("x-forwarded-for", "")
+        last = fwd.split(",")[-1].strip()
+        if last:
+            return last
     return request.client.host if request.client else "unknown"
 
 

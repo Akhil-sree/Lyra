@@ -7,9 +7,14 @@ import 'package:speech_to_text/speech_to_text.dart';
 /// driven in tests without the Android recognizer.
 abstract class SpeechPort {
   /// Requests the OS permission and initialises the recognizer. [onError] is
-  /// invoked when the OS recognizer drops out; recovery policy belongs to the
-  /// caller, which knows the current call state.
-  Future<bool> initialize({void Function()? onError});
+  /// invoked when the OS recognizer drops out, [onDone] when it closes a
+  /// session by itself, which after silence happens without any error or
+  /// result. Recovery policy belongs to the caller, which knows the call state.
+  Future<bool> initialize(
+      {void Function()? onError, void Function()? onDone});
+
+  /// Whether a session is open right now.
+  bool get isListening;
 
   /// Starts listening. [onResult] fires for partial and final results.
   Future<void> listen({
@@ -24,9 +29,22 @@ abstract class SpeechPort {
 class PlatformSpeechPort implements SpeechPort {
   final SpeechToText _stt = SpeechToText();
 
+  void Function()? _onError;
+
   @override
-  Future<bool> initialize({void Function()? onError}) =>
-      _stt.initialize(onError: (e) => onError?.call());
+  Future<bool> initialize(
+      {void Function()? onError, void Function()? onDone}) {
+    _onError = onError;
+    return _stt.initialize(
+      onError: (e) => onError?.call(),
+      onStatus: (s) {
+        if (s == SpeechToText.doneStatus) onDone?.call();
+      },
+    );
+  }
+
+  @override
+  bool get isListening => _stt.isListening;
 
   @override
   Future<void> listen({
@@ -44,14 +62,17 @@ class PlatformSpeechPort implements SpeechPort {
         ),
       );
     } catch (_) {
-      // Some devices throw when the mic is already open; the caller relistens.
+      // Some devices throw when the mic is already open: report a dropout so
+      // the caller reopens it instead of waiting on a mic that never started.
+      _onError?.call();
     }
   }
 
   @override
   Future<void> stop() async {
     try {
-      await _stt.stop();
+      // A stuck recognizer must not hold up the reply.
+      await _stt.stop().timeout(const Duration(seconds: 3));
     } catch (_) {}
   }
 }

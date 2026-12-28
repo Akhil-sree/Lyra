@@ -1,5 +1,6 @@
 """Lyra backend — FastAPI AI gateway. App factory + middleware + CORS."""
 import logging
+import re
 import time
 import uuid
 
@@ -39,19 +40,25 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def request_id_middleware(request: Request, call_next):
-        rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+        # Client ids are echoed into logs, so accept only short plain ones.
+        rid = request.headers.get("x-request-id") or ""
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,64}", rid):
+            rid = uuid.uuid4().hex[:12]
         request.state.request_id = rid
         # 256 KiB cap: chat/tts payloads are small by schema; reject junk early.
         if request.method == "POST":
-            length = request.headers.get("content-length")
-            try:
-                if length is not None and int(length) > 256 * 1024:
-                    return JSONResponse(status_code=413, content={
-                        "error": {"code": "AI_BAD_REQUEST",
-                                  "message": "Request body too large."},
-                        "request_id": rid})
-            except ValueError:
-                pass
+            # No declared length means a chunked body of unknown size.
+            length = request.headers.get("content-length", "")
+            if not length.isdigit():
+                return JSONResponse(status_code=411, content={
+                    "error": {"code": "AI_BAD_REQUEST",
+                              "message": "Content-Length is required."},
+                    "request_id": rid})
+            if int(length) > 256 * 1024:
+                return JSONResponse(status_code=413, content={
+                    "error": {"code": "AI_BAD_REQUEST",
+                              "message": "Request body too large."},
+                    "request_id": rid})
         started = time.perf_counter()
         try:
             response = await call_next(request)

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -262,6 +264,76 @@ void main() {
           200)),
     );
     expect(await api.complete(_cfg, _history), 'Hello there');
+  });
+
+  test('200 carrying an upstream error is retried like that error', () async {
+    var n = 0;
+    final api = fast(client: MockClient((_) async {
+      return ++n == 1
+          ? http.Response('{"error":{"code":503,"message":"overloaded"}}', 200)
+          : ok('Recovered');
+    }));
+    expect(await api.complete(_cfg, _history), 'Recovered');
+    expect(n, 2);
+  });
+
+  test('200 carrying a credit error is shown, not read out as a reply',
+      () async {
+    final api = fast(
+        client: MockClient((_) async => http.Response(
+            '{"error":{"code":402,"message":"Insufficient credits"}}', 200)));
+    await expectLater(
+        api.complete(_cfg, _history),
+        throwsA(isA<LyraException>()
+            .having((e) => e.message, 'message', 'Insufficient credits')));
+  });
+
+  test('unexpected JSON shapes never escape as raw type errors', () async {
+    for (final body in ['[]', '"hi"', 'null']) {
+      final api =
+          fast(client: MockClient((_) async => http.Response(body, 200)));
+      await expectLater(
+          api.complete(_cfg, _history), throwsA(isA<LyraException>()));
+    }
+    final api = fast(
+        client: MockClient((_) async => http.Response('{"choices":[1]}', 200)));
+    expect(await api.complete(_cfg, _history), contains('say that again'));
+  });
+
+  test('a failed secure connection is explained and retried', () async {
+    var n = 0;
+    final api = fast(client: MockClient((_) async {
+      n++;
+      throw const HandshakeException('bad certificate');
+    }));
+    await expectLater(
+        api.complete(_cfg, _history),
+        throwsA(isA<LyraException>()
+            .having((e) => e.code, 'code', LyraErrorCode.noInternet)
+            .having((e) => e.message, 'message', contains('sign-in page'))));
+    expect(n, 3);
+  });
+
+  test('retries and fallback profiles share one time limit', () async {
+    var n = 0;
+    final api = OpenRouterDirectService(
+      client: MockClient((_) {
+        n++;
+        return Completer<http.Response>().future; // never answers
+      }),
+      timeout: const Duration(milliseconds: 100),
+      retryBase: const Duration(milliseconds: 1),
+      totalBudget: const Duration(milliseconds: 150),
+    );
+    final clock = Stopwatch()..start();
+    await expectLater(
+        api.complete(_cfg, _history, fallbacks: [
+          for (var i = 0; i < 5; i++) ApiConfig(apiKey: 'other-$i')
+        ]),
+        throwsA(isA<LyraException>()
+            .having((e) => e.code, 'code', LyraErrorCode.openRouterTimeout)));
+    expect(n, lessThanOrEqualTo(2));
+    expect(clock.elapsedMilliseconds, lessThan(1500));
   });
 
   test('missing key fails without any request', () async {

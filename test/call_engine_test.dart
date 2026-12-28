@@ -21,8 +21,14 @@ class FakeStt implements SpeechPort {
   void Function()? onError;
 
   @override
-  Future<bool> initialize({void Function()? onError}) async {
+  bool isListening = false;
+  void Function()? onDone;
+
+  @override
+  Future<bool> initialize(
+      {void Function()? onError, void Function()? onDone}) async {
     this.onError = onError;
+    this.onDone = onDone;
     await gate?.future;
     return permitted;
   }
@@ -106,10 +112,24 @@ class Rig {
   final FakeAi ai = FakeAi();
   final FakeTts fish = FakeTts('fish_speech');
   final FakeTts android = FakeTts('flutter_tts');
-  late final CallEngine engine =
-      CallEngine(stt: stt, ai: ai, fish: fish, android: android);
+  late final CallEngine engine;
 
-  Rig() {
+  /// Fast timings, for tests about recovery rather than about waiting.
+  factory Rig.fast() => Rig(
+      relistenDelay: const Duration(milliseconds: 5),
+      silentReadingTime: (_) => const Duration(milliseconds: 40));
+
+  Rig({
+    Duration relistenDelay = const Duration(milliseconds: 600),
+    Duration Function(String)? silentReadingTime,
+  }) {
+    engine = CallEngine(
+        stt: stt,
+        ai: ai,
+        fish: fish,
+        android: android,
+        relistenDelay: relistenDelay,
+        silentReadingTime: silentReadingTime ?? (_) => Duration.zero);
     engine.config = _cfg;
     engine.allConfigs = [_cfg];
   }
@@ -200,6 +220,103 @@ void main() {
       await pumpEventQueue();
       expect(r.ai.calls, 1);
       expect(r.engine.state, CallState.idle);
+      r.engine.dispose();
+    });
+  });
+
+  group('CallEngine microphone recovery', () {
+    Future<void> recover() async {
+      await Future.delayed(const Duration(milliseconds: 20));
+      await pumpEventQueue();
+    }
+
+    test('silence that closes the recognizer without an error reopens the mic',
+        () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      r.stt.onDone!();
+      await recover();
+      expect(r.stt.listens, 2);
+      expect(r.engine.state, CallState.listening);
+      r.engine.dispose();
+    });
+
+    test('an error followed by done reopens the mic only once', () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      r.stt.dropOut();
+      r.stt.onDone!();
+      await recover();
+      expect(r.stt.listens, 2);
+      r.engine.dispose();
+    });
+
+    test('a late done from an older session leaves an open mic alone',
+        () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      r.stt.isListening = true;
+      r.stt.onDone!();
+      await recover();
+      expect(r.stt.listens, 1);
+      r.engine.dispose();
+    });
+
+    test('words heard before a dropout are answered, not lost', () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      r.stt.emit('I went to the market');
+      r.stt.emit('', finalResult: true);
+      r.stt.dropOut();
+      await recover();
+      expect(r.ai.calls, 1);
+      expect(r.engine.history.first['content'], 'I went to the market');
+      r.engine.dispose();
+    });
+
+    test('a mic that keeps dying stops with a message and can be retried',
+        () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      for (var i = 0; i < CallEngine.maxQuickDropouts; i++) {
+        expect(r.engine.state, CallState.listening);
+        r.stt.dropOut();
+        await recover();
+      }
+      expect(r.engine.state, CallState.idle);
+      expect(r.engine.error, contains('Speech recognition keeps stopping'));
+      await r.engine.start(resume: true);
+      expect(r.engine.state, CallState.listening);
+      r.engine.dispose();
+    });
+
+    test('hearing speech resets the dropout count', () async {
+      final r = Rig.fast();
+      await r.engine.start();
+      for (var i = 0; i < CallEngine.maxQuickDropouts * 2; i++) {
+        if (i == 3 || i == 6) {
+          r.stt.emit('hello', finalResult: true);
+          await pumpEventQueue();
+        }
+        r.stt.dropOut();
+        await recover();
+        if (i < 9) expect(r.engine.state, CallState.listening);
+      }
+      r.engine.dispose();
+    });
+
+    test('with no working voice the reply stays readable, then listens',
+        () async {
+      final r = Rig.fast();
+      r.fish.outcome = TtsOutcome.failed;
+      r.android.outcome = TtsOutcome.failed;
+      await r.engine.start();
+      r.stt.emit('hello', finalResult: true);
+      await pumpEventQueue();
+      expect(r.engine.lyraMessage, 'Nice to meet you.');
+      expect(r.engine.error, contains('No voice'));
+      await Future.delayed(const Duration(milliseconds: 80));
+      expect(r.engine.state, CallState.listening);
       r.engine.dispose();
     });
   });

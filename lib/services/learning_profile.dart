@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'safe_file.dart';
+
 /// Persistent learner profile + long-term learning memory.
 ///
 /// Covers: adaptive engine profile (CEFR estimate, goals, weaknesses),
@@ -253,30 +255,26 @@ class LearnerProfileStore {
 
   Future<LearnerProfile> load() async {
     try {
-      final f = File('${await _dir}/profile.json');
-      if (!await f.exists()) return const LearnerProfile();
-      final j = jsonDecode(await f.readAsString());
-      return LearnerProfile.fromJson(Map<String, dynamic>.from(j as Map));
+      return await readJsonFile(
+              '${await _dir}/profile.json',
+              (j) => LearnerProfile.fromJson(
+                  Map<String, dynamic>.from(j as Map))) ??
+          const LearnerProfile();
     } catch (_) {
       return const LearnerProfile();
     }
   }
 
   Future<void> save(LearnerProfile p) async {
-    final dir = await _dir;
-    final tmp = File('$dir/profile.json.tmp');
-    final target = File('$dir/profile.json');
-    await tmp.writeAsString(jsonEncode(p.toJson()), flush: true);
-    if (await target.exists()) await target.delete();
-    await tmp.rename(target.path);
+    await writeFileAtomically(
+        '${await _dir}/profile.json', jsonEncode(p.toJson()));
   }
 
   /// Delete all durable learning data (profile). Conversation files are owned
   /// by ChatHistoryStore — pass [deleteConversations] to wipe those too.
   Future<void> clear() async {
     try {
-      final f = File('${await _dir}/profile.json');
-      if (await f.exists()) await f.delete();
+      await deleteFileAndCopies('${await _dir}/profile.json');
     } catch (_) {}
   }
 }

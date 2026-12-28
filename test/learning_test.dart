@@ -378,7 +378,10 @@ void main() {
 class _FakeStt implements SpeechPort {
   void Function(String, bool)? onResult;
   @override
-  Future<bool> initialize({void Function()? onError}) async => true;
+  bool get isListening => false;
+
+  @override
+  Future<bool> initialize({void Function()? onError, void Function()? onDone}) async => true;
   @override
   Future<void> listen(
           {required String locale,

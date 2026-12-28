@@ -57,6 +57,11 @@ class Settings:
     env: str = _get("ENV", "development")
     log_level: str = _get("LOG_LEVEL", "info").upper()
     chat_per_min_per_ip: int = _get_int("RATE_LIMIT_CHAT_PER_MIN", 30)
+    # True only behind your own proxy/LB: it makes rate limits use the address
+    # that proxy appended to X-Forwarded-For. Otherwise the header is ignored,
+    # because any client can send a fake one.
+    trust_proxy: bool = _get("TRUST_PROXY", "false").lower() in (
+        "1", "true", "yes")
     max_request_chars: int = _get_int("MAX_REQUEST_CHARS", 12000)
 
     # Comma-separated origins, e.g. "https://app.example.com".

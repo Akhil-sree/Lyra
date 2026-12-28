@@ -16,7 +16,13 @@ def allowed(key: str, limit: int, window_s: float = 60.0) -> bool:
     q = _buckets.get(key)
     if q is None:
         if len(_buckets) >= _MAX_BUCKETS:
-            _buckets.clear()
+            # Drop idle callers first: clearing everything would let a flood
+            # of new addresses reset the limits of active ones.
+            for k in [k for k, b in _buckets.items()
+                      if not b or now - b[-1] > window_s]:
+                del _buckets[k]
+            if len(_buckets) >= _MAX_BUCKETS:
+                return False
         q = deque()
         _buckets[key] = q
     while q and now - q[0] > window_s:

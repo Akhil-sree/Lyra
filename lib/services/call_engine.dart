@@ -41,11 +41,33 @@ class CallEngine extends ChangeNotifier {
     TtsService? fish,
     TtsService? android,
     Duration partialNotifyInterval = const Duration(milliseconds: 120),
+    Duration relistenDelay = const Duration(milliseconds: 600),
+    Duration Function(String text) silentReadingTime = _readingTime,
   })  : _stt = stt ?? PlatformSpeechPort(),
         _ai = ai ?? OpenRouterDirectService(),
         _fish = fish ?? FishSpeechTtsService(),
         _android = android ?? AndroidTtsService(),
-        _partialNotifyInterval = partialNotifyInterval;
+        _partialNotifyInterval = partialNotifyInterval,
+        _relistenDelay = relistenDelay,
+        _silentReadingTime = silentReadingTime;
+
+  final Duration _relistenDelay;
+
+  /// How long a reply stays on screen when no voice could speak it.
+  final Duration Function(String text) _silentReadingTime;
+
+  static Duration _readingTime(String text) =>
+      Duration(milliseconds: (text.length * 50).clamp(2000, 8000));
+
+  /// Mic sessions that died within [_quickDeath] in a row. Silence also ends a
+  /// session, but only after seconds; dying at once means the mic is broken,
+  /// taken by another app, or the recognizer has no network.
+  static const maxQuickDropouts = 5;
+  static const _quickDeath = Duration(milliseconds: 1500);
+  int _quickDropouts = 0;
+  int _listenId = 0;
+  int _listenStartedMs = 0;
+  bool _recovering = false;
 
   bool _fishReady = false;
   TtsEngine _activeTts = TtsEngine.none;
@@ -135,18 +157,44 @@ class CallEngine extends ChangeNotifier {
 
   Future<bool> initSpeech() async {
     if (_sttReady) return true;
-    _sttReady = await _stt.initialize(onError: _onSttError);
+    _sttReady = await _stt.initialize(
+        onError: () => _onSttClosed(failed: true),
+        onDone: () => _onSttClosed(failed: false));
     return _sttReady;
   }
 
-  /// OS recognizer dropped out. Reopen the mic, but only while the engine is
-  /// actually listening — never on top of a reply that is being spoken.
-  Future<void> _onSttError() async {
-    if (_disposed || state == CallState.idle) return;
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (!_disposed && state == CallState.listening && !_finalizing) {
-      await _listen();
+  /// The OS recognizer closed. Use what it heard, or reopen the mic — but only
+  /// while the engine is actually listening, never on top of a reply that is
+  /// being spoken. An error and a "done" for the same session recover once.
+  Future<void> _onSttClosed({required bool failed}) async {
+    if (_disposed || state != CallState.listening || _finalizing) return;
+    if (_recovering) return;
+    _recovering = true;
+    final id = _listenId;
+    final diedFast = _clock.elapsedMilliseconds - _listenStartedMs <
+        _quickDeath.inMilliseconds;
+    await Future.delayed(_relistenDelay);
+    if (_disposed || id != _listenId) return;
+    _recovering = false;
+    if (state != CallState.listening || _finalizing) return;
+    // A late "done" from an older session: the mic is open, leave it alone.
+    if (!failed && _stt.isListening) return;
+    if (_lastCaptured.isNotEmpty) {
+      // It closed without a final result: do not lose what was said.
+      _finalizing = true;
+      await _processTurn(_lastCaptured);
+      return;
     }
+    _quickDropouts = diedFast ? _quickDropouts + 1 : 0;
+    if (_quickDropouts >= maxQuickDropouts) {
+      _quickDropouts = 0;
+      await _stt.stop();
+      if (_disposed || id != _listenId) return;
+      _failStart(
+          'Speech recognition keeps stopping. Check your internet and that no other app is using the microphone, then retry.');
+      return;
+    }
+    await _listen();
   }
 
   /// Resolve which engine can actually speak, once per call.
@@ -171,6 +219,7 @@ class CallEngine extends ChangeNotifier {
     }
     error = null;
     interrupted = false;
+    _quickDropouts = 0;
     // _setState notifies; a second notify here would rebuild the screen twice
     // for one state change.
     _setState(CallState.connecting);
@@ -214,6 +263,9 @@ class CallEngine extends ChangeNotifier {
     if (_disposed) return;
     _lastCaptured = '';
     _finalizing = false;
+    _recovering = false;
+    _listenId++;
+    _listenStartedMs = _clock.elapsedMilliseconds;
     userMessage = null;
     lyraMessage = null;
     error = null;
@@ -227,8 +279,11 @@ class CallEngine extends ChangeNotifier {
 
   void _onResult(String words, bool isFinal) {
     if (_disposed) return;
+    // An empty final after real words must not erase them.
+    if (words.trim().isEmpty && _lastCaptured.isNotEmpty) return;
     _lastCaptured = words.trim();
     userMessage = _lastCaptured;
+    if (_lastCaptured.isNotEmpty) _quickDropouts = 0;
 
     // Exactly one LLM request per finalized turn: the _finalizing guard plus
     // the check below stop duplicate sends from partial/repeat callbacks.
@@ -376,6 +431,10 @@ class CallEngine extends ChangeNotifier {
         ? TtsEngine.systemTts
         : TtsEngine.none;
     _notify();
+    if (outcome == TtsOutcome.failed) {
+      _setError('No voice is available on this phone. Showing the reply as text.');
+      await Future.delayed(_silentReadingTime(clean));
+    }
   }
 
   /// Slower on-device speech for "speak slower" turns. Fish Speech has no

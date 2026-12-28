@@ -39,8 +39,11 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
-  Future<Rig> open(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(800, 1600);
+  Future<Rig> open(WidgetTester tester,
+      [Size size = const Size(800, 1600), double textScale = 1]) async {
+    tester.view.physicalSize = size;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     HttpOverrides.global = _NoNetwork();
@@ -62,6 +65,54 @@ void main() {
     expect(r.engine.state, CallState.listening);
     expect(find.text('start call'), findsNothing);
     expect(find.text('interrupt'), findsOneWidget);
+  });
+
+  for (final (size, scale) in [
+    (const Size(320, 480), 1.0),
+    (const Size(360, 640), 1.0),
+    (const Size(360, 640), 2.0),
+    (const Size(412, 915), 1.3),
+  ]) {
+    testWidgets('fits ${size.width}x${size.height} at text scale $scale',
+        (tester) async {
+      final r = await open(tester, size, scale);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await settle(tester);
+      expect(r.engine.state, CallState.listening);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('leaving the app saves at once, without the debounce',
+      (tester) async {
+    final r = await open(tester);
+    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await settle(tester);
+    r.stt.emit('hello', finalResult: true);
+    await settle(tester);
+    for (final s in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    // Only real time passes; the fake clock never reaches the 400 ms debounce.
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump(Duration.zero);
+    }
+    final saved = await tester.runAsync(store.loadAll);
+    expect(saved!.single.messages, hasLength(2));
+    for (final s in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
   });
 
   testWidgets('talk after a mid-call autosave still reaches history',

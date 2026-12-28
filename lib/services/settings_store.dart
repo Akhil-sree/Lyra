@@ -103,10 +103,21 @@ class SettingsStore {
       }
       return [];
     }
-    final list = (jsonDecode(raw) as List)
-        .map((e) => ApiConfig.fromJson(Map<String, String>.from(e)))
-        .toList();
-    return list;
+    // One damaged profile must not take the others, or the app, down with it.
+    // A failing read still throws: "unreadable" is not the same as "empty".
+    Object? list;
+    try {
+      list = jsonDecode(raw);
+    } catch (_) {}
+    if (list is! List) return [];
+    return [
+      for (final e in list)
+        if (e is Map)
+          ApiConfig.fromJson({
+            for (final entry in e.entries)
+              if (entry.value != null) '${entry.key}': '${entry.value}',
+          }),
+    ];
   }
 
   Future<int> loadActiveIndex() async {

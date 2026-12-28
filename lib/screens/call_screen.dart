@@ -64,9 +64,14 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   /// One secure-storage pass for both the active profile and the fallback
   /// list — the old path read the same key twice through two stores.
   Future<void> _loadConfigAsync() async {
-    final all = await _store.loadAll();
-    if (!mounted) return;
-    final active = await _store.loadActiveIndex();
+    final List<ApiConfig> all;
+    final int active;
+    try {
+      all = await _store.loadAll();
+      active = await _store.loadActiveIndex();
+    } catch (_) {
+      return; // the start button reads again and reports a lasting failure
+    }
     if (!mounted) return;
     final c = all.isEmpty
         ? const ApiConfig(apiKey: '')
@@ -88,10 +93,19 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
-    if (s == AppLifecycleState.paused || s == AppLifecycleState.inactive) {
-      // Persist the conversation instead of losing it to a kill/lock.
+    // Persist the conversation instead of losing it to a kill/lock.
+    if (s == AppLifecycleState.paused) {
+      // Android may freeze or kill the app right after this: no debounce.
+      _autosaveDebounce?.cancel();
+      _autosaveDebounce = null;
+      _autosave();
+    } else if (s == AppLifecycleState.inactive) {
       _scheduleAutosave();
     }
+  }
+
+  void _autosave() {
+    if (_engine.history.isNotEmpty) _recorder.save(_engine.history);
   }
 
   /// `inactive` fires for the notification shade, dialogs and screen-off, so
@@ -101,7 +115,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     _autosaveDebounce?.cancel();
     _autosaveDebounce = Timer(const Duration(milliseconds: 400), () {
       _autosaveDebounce = null;
-      if (_engine.history.isNotEmpty) _recorder.save(_engine.history);
+      _autosave();
     });
   }
 
@@ -189,7 +203,18 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
   Future<void> _toggleCall({bool resume = false}) async {
     if (_engine.state == CallState.idle) {
-      _engine.config = _config ??= await _store.load();
+      try {
+        _engine.config = _config ??= await _store.load();
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Saved settings could not be read. Try again, or restart the app.',
+              style: chalk(18)),
+        ));
+        return;
+      }
+      if (!mounted) return;
       _refreshStatusInBackground(_engine.config!);
       await _engine.start(resume: resume);
       if (!mounted) return;
@@ -295,222 +320,251 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
           ),
         ),
         child: SafeArea(
-          child: Column(
-            children: [
-              // Settings
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => _scaffoldKey.currentState?.openDrawer(),
-                      child: Icon(Icons.menu_rounded,
-                          size: 20, color: Colors.white.withValues(alpha: .4)),
-                    ),
-                    const Spacer(),
-                    GestureDetector(
-                      onTap: _openSettings,
-                      child: Icon(Icons.settings_rounded,
-                          size: 20, color: Colors.white.withValues(alpha: .4)),
-                    ),
-                  ],
-                ),
-              ),
-
-              // Duration. Own rebuild scope: the timer ticks itself once a
-              // second, and this row must not repaint for every transcript
-              // update.
-              ListenableBuilder(
-                listenable: _engine,
-                builder: (_, __) => _engine.state == CallState.idle
-                    ? const SizedBox.shrink()
-                    : _TimerText(engine: _engine),
-              ),
-
-              const SizedBox(height: 8),
-
-              // Name + underline never change. Isolated so the pulsing state
-              // text below cannot repaint them.
-              RepaintBoundary(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Transform.rotate(
-                      angle: -0.026,
-                      child: Text(
-                        'Lyra',
-                        style: chalk(
-                          88,
-                          weight: FontWeight.w700,
-                          color: Colors.white,
-                          height: 1,
-                        ),
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                // Settings
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Row(
+                    children: [
+                      GestureDetector(
+                        onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                        child: Icon(Icons.menu_rounded,
+                            size: 20,
+                            color: Colors.white.withValues(alpha: .4)),
                       ),
-                    ),
-                    Transform.rotate(
-                      angle: -0.017,
-                      child: CustomPaint(
-                        size: Size(260, 14),
-                        painter: _UnderlinePainter(),
+                      const Spacer(),
+                      GestureDetector(
+                        onTap: _openSettings,
+                        child: Icon(Icons.settings_rounded,
+                            size: 20,
+                            color: Colors.white.withValues(alpha: .4)),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
 
-              const SizedBox(height: 16),
-
-              // Ring + state text. This block animates (the state text pulses
-              // forever), so it is repaint-isolated from the transcript.
-              RepaintBoundary(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListenableBuilder(
-                      listenable: _engine,
-                      builder: (_, __) => _ChalkRing(state: _engine.state),
-                    ),
-                    const SizedBox(height: 16),
-                    ListenableBuilder(
-                      listenable: _engine,
-                      builder: (_, __) => _StateText(
-                          state: _engine.state,
-                          interrupted: _engine.interrupted),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: GestureDetector(
-                  onTap: _refreshStatus,
-                  child: Text(_netLabel,
-                      style: chalk(
-                        16,
-                        color: _netStatus == NetStatus.online
-                            ? Palette.teal.withValues(alpha: .7)
-                            : Palette.blush.withValues(alpha: .8),
-                      )),
-                ),
-              ),
-              // Learning hub entry. Same chalk-link pattern as the status
-              // label above: no new tab, no dashboard card, just a doorway
-              // into missions, review, roleplay and progress.
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: GestureDetector(
-                  onTap: _openLearning,
-                  child: Text('Learn · Practice · Review',
-                      style: chalk(
-                        20,
-                        color: Palette.lilac.withValues(alpha: .85),
-                      )),
-                ),
-              ),
-
-              // Message overlay - fixed size box, scrollable, NOT full screen.
-              // The only block a streaming transcript is allowed to rebuild.
-              Expanded(
-                child: ListenableBuilder(
-                  listenable: _engine,
-                  builder: (_, __) {
-                    if (!_hasMessage) return const SizedBox.shrink();
-                    return Center(child: _messageBox());
-                  },
-                ),
-              ),
-
-              // Buttons - always at bottom, never blocked. Their enabled state and
-              // labels depend on the call state, so this row rebuilds on state
-              // changes only, never on a transcript update.
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 32),
-                  child: ListenableBuilder(
-                    listenable: _engine,
-                    builder: (_, __) => Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                // Shrinks on short screens or large system fonts, so the
+                // transcript and the call buttons always stay visible.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                      maxHeight: max(120, box.maxHeight - _reservedHeight)),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Column(
-                          children: [
-                            GestureDetector(
-                              onTap: _engine.state != CallState.idle
-                                  ? _toggleCall
-                                  : null,
-                              child: _ChalkCircleButton(
-                                size: 100,
-                                enabled: _engine.state != CallState.idle,
-                                child: Transform.rotate(
-                                  angle: pi / 4.5,
-                                  child: Icon(Icons.phone_rounded,
-                                      color: Colors.white, size: 36),
+                        // Duration. Own rebuild scope: the timer ticks itself once a
+                        // second, and this row must not repaint for every transcript
+                        // update.
+                        ListenableBuilder(
+                          listenable: _engine,
+                          builder: (_, __) => _engine.state == CallState.idle
+                              ? const SizedBox.shrink()
+                              : _TimerText(engine: _engine),
+                        ),
+
+                        const SizedBox(height: 8),
+
+                        // Name + underline never change. Isolated so the pulsing state
+                        // text below cannot repaint them.
+                        RepaintBoundary(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Transform.rotate(
+                                angle: -0.026,
+                                child: Text(
+                                  'Lyra',
+                                  style: chalk(
+                                    88,
+                                    weight: FontWeight.w700,
+                                    color: Colors.white,
+                                    height: 1,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            Transform.rotate(
-                              angle: -0.026,
-                              child: Text('end call',
-                                  style: chalk(
-                                    30,
-                                    weight: FontWeight.w500,
-                                    color: Colors.white.withValues(alpha: 0.8),
-                                  )),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 90),
-                        Column(
-                          children: [
-                            GestureDetector(
-                              onTap: _engine.state == CallState.idle
-                                  ? _toggleCall
-                                  : (_engine.state == CallState.speaking ||
-                                          _engine.state == CallState.thinking)
-                                      ? _engine.stopAndProcess
-                                      : null,
-                              child: _ChalkCircleButton(
-                                size: 100,
-                                // Dimmed when there is nothing to interrupt.
-                                enabled:
-                                    _engine.state != CallState.connecting &&
-                                        _engine.state != CallState.listening,
-                                child: Icon(
-                                    _engine.state == CallState.idle
-                                        ? Icons.play_arrow_rounded
-                                        : Icons.stop_rounded,
-                                    color: Colors.white,
-                                    size: 40),
+                              Transform.rotate(
+                                angle: -0.017,
+                                child: CustomPaint(
+                                  size: Size(260, 14),
+                                  painter: _UnderlinePainter(),
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            Transform.rotate(
-                              angle: -0.026,
-                              child: Text(
-                                  _engine.state == CallState.idle
-                                      ? 'start call'
-                                      : 'interrupt',
-                                  style: chalk(
-                                    30,
-                                    weight: FontWeight.w500,
-                                    color: Colors.white.withValues(alpha: 0.8),
-                                  )),
-                            ),
-                          ],
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        // Ring + state text. This block animates (the state text pulses
+                        // forever), so it is repaint-isolated from the transcript.
+                        RepaintBoundary(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ListenableBuilder(
+                                listenable: _engine,
+                                builder: (_, __) =>
+                                    _ChalkRing(state: _engine.state),
+                              ),
+                              const SizedBox(height: 16),
+                              ListenableBuilder(
+                                listenable: _engine,
+                                builder: (_, __) => _StateText(
+                                    state: _engine.state,
+                                    interrupted: _engine.interrupted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: GestureDetector(
+                            onTap: _refreshStatus,
+                            child: Text(_netLabel,
+                                style: chalk(
+                                  16,
+                                  color: _netStatus == NetStatus.online
+                                      ? Palette.teal.withValues(alpha: .7)
+                                      : Palette.blush.withValues(alpha: .8),
+                                )),
+                          ),
+                        ),
+                        // Learning hub entry. Same chalk-link pattern as the status
+                        // label above: no new tab, no dashboard card, just a doorway
+                        // into missions, review, roleplay and progress.
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: GestureDetector(
+                            onTap: _openLearning,
+                            child: Text('Learn · Practice · Review',
+                                style: chalk(
+                                  20,
+                                  color: Palette.lilac.withValues(alpha: .85),
+                                )),
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
-              ),
-            ],
+
+                // Message overlay - fixed size box, scrollable, NOT full screen.
+                // The only block a streaming transcript is allowed to rebuild.
+                Expanded(
+                  child: ListenableBuilder(
+                    listenable: _engine,
+                    builder: (_, __) {
+                      if (!_hasMessage) return const SizedBox.shrink();
+                      return Center(child: _messageBox());
+                    },
+                  ),
+                ),
+
+                // Buttons - always at bottom, never blocked. Their enabled state and
+                // labels depend on the call state, so this row rebuilds on state
+                // changes only, never on a transcript update.
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 32),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: ListenableBuilder(
+                        listenable: _engine,
+                        builder: (_, __) => Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Column(
+                              children: [
+                                GestureDetector(
+                                  onTap: _engine.state != CallState.idle
+                                      ? _toggleCall
+                                      : null,
+                                  child: _ChalkCircleButton(
+                                    size: 100,
+                                    enabled: _engine.state != CallState.idle,
+                                    child: Transform.rotate(
+                                      angle: pi / 4.5,
+                                      child: Icon(Icons.phone_rounded,
+                                          color: Colors.white, size: 36),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Transform.rotate(
+                                  angle: -0.026,
+                                  child: Text('end call',
+                                      style: chalk(
+                                        30,
+                                        weight: FontWeight.w500,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.8),
+                                      )),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(width: 90),
+                            Column(
+                              children: [
+                                GestureDetector(
+                                  onTap: _engine.state == CallState.idle
+                                      ? _toggleCall
+                                      : (_engine.state == CallState.speaking ||
+                                              _engine.state ==
+                                                  CallState.thinking)
+                                          ? _engine.stopAndProcess
+                                          : null,
+                                  child: _ChalkCircleButton(
+                                    size: 100,
+                                    // Dimmed when there is nothing to interrupt.
+                                    enabled: _engine.state !=
+                                            CallState.connecting &&
+                                        _engine.state != CallState.listening,
+                                    child: Icon(
+                                        _engine.state == CallState.idle
+                                            ? Icons.play_arrow_rounded
+                                            : Icons.stop_rounded,
+                                        color: Colors.white,
+                                        size: 40),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Transform.rotate(
+                                  angle: -0.026,
+                                  child: Text(
+                                      _engine.state == CallState.idle
+                                          ? 'start call'
+                                          : 'interrupt',
+                                      style: chalk(
+                                        30,
+                                        weight: FontWeight.w500,
+                                        color:
+                                            Colors.white.withValues(alpha: 0.8),
+                                      )),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  /// Height kept free for the top bar, the call buttons and a few transcript
+  /// lines.
+  static const _reservedHeight = 310.0;
 
   /// Transcript / reply / error card. Kept out of `build` so it is rebuilt in
   /// its own scope instead of dragging the whole screen with it.

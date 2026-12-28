@@ -56,6 +56,8 @@ class NetworkStatusService {
       return NetStatus.offline;
     } on SocketException {
       return NetStatus.offline;
+    } on TlsException {
+      return NetStatus.offline; // e.g. a Wi-Fi sign-in page
     } on http.ClientException {
       return NetStatus.offline;
     } catch (_) {

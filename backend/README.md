@@ -165,8 +165,9 @@ In-memory per-IP sliding window on chat (`RATE_LIMIT_CHAT_PER_MIN/60s`) and on
 TTS (`RATE_LIMIT_TTS_PER_MIN/60s`), both HTTP 429 `RATE_LIMITED`. The TTS limit
 protects Fish Speech GPU/CPU. No Redis — single-instance gateway. With multiple
 replicas the limit is per-instance (documented limitation, fine for v1).
-`X-Forwarded-For` is honored for client IP: only trust it behind your own
-proxy/LB that strips spoofed values.
+`X-Forwarded-For` is ignored unless `TRUST_PROXY=true`. Set that only behind
+your own proxy/LB; the last address, the one your proxy appended, is used.
+Without it, every client behind a proxy shares one limit.
 
 ## Provider retries
 
