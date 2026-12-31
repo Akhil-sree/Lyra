@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 
+/// Black, white and one red, like Nothing's phones. The names are older than
+/// the colours: [teal] marks the main action and [lilac] everything quieter.
 class Palette {
-  static const blush = Color(0xFFFF6B8B);
-  static const amber = Color(0xFFFFB347);
-  static const lilac = Color(0xFFB18CFF);
-  static const teal = Color(0xFF4ECDC4);
+  static const blush = Color(0xFFFF5A52);
+  static const amber = Color(0xFFF2C94C);
+  static const lilac = Color(0xFFBDBDC2);
+  static const teal = Color(0xFFFFFFFF);
 
-  static const coral = Color(0xFFE0BF80);
-  static const deepRed = Color(0xFFE57373);
-  static const frostedPink = Color(0xFFF0B0CF);
-  static const sketchPurple = Color(0xFF7E57C2);
-  static const sketchBg = Color(0xFF1F1F1F);
-  static const sketchBgBottom = Color(0xFF0D0D0D);
+  static const red = Color(0xFFD71921);
+  static const background = Color(0xFF000000);
+  static const tile = Color(0xFF1B1B1D);
+  static const tileHigh = Color(0xFF2C2C2F);
 }
 
 class ThemeNotifier extends ChangeNotifier {
@@ -29,10 +29,8 @@ class LyraTheme {
   static ThemeData _base(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
     final fg = isDark ? Colors.white : const Color(0xFF2A2438);
-    final fg2 =
-        isDark ? Colors.white70 : const Color(0xFF5A5470);
-    final bg =
-        isDark ? Palette.sketchBg : const Color(0xFFF4F1FA);
+    final fg2 = isDark ? Colors.white70 : const Color(0xFF5A5470);
+    final bg = isDark ? Palette.background : const Color(0xFFF4F1FA);
 
     return ThemeData(
       useMaterial3: true,
@@ -40,16 +38,26 @@ class LyraTheme {
       scaffoldBackgroundColor: bg,
       colorScheme: ColorScheme(
         brightness: brightness,
-        primary: isDark ? Palette.lilac : const Color(0xFF7C5CE0),
-        onPrimary: Colors.white,
-        secondary: Palette.teal,
+        primary: isDark ? Colors.white : Colors.black,
+        onPrimary: isDark ? Colors.black : Colors.white,
+        secondary: Palette.red,
         onSecondary: Colors.white,
-        surface:
-            isDark ? const Color(0xFF161731) : const Color(0xFFF4F1FA),
+        surface: isDark ? Palette.tile : const Color(0xFFF4F1FA),
         onSurface: fg,
         error: Palette.blush,
         onError: Colors.white,
       ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: isDark ? Palette.tileHigh : null,
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide.none),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+          backgroundColor: Palette.tileHigh,
+          behavior: SnackBarBehavior.floating,
+          contentTextStyle: TextStyle(color: Colors.white)),
       textTheme: TextTheme(
         bodyLarge: TextStyle(color: fg),
         bodyMedium: TextStyle(color: fg2),

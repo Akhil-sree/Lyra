@@ -32,12 +32,11 @@ void main() {
     });
 
     test('title matching is case-insensitive and partial', () {
-      expect(
-          filterConversations(convos, 'interview').map((c) => c.id), ['1']);
-      expect(
-          filterConversations(convos, 'INTERVIEW').map((c) => c.id), ['1']);
+      expect(filterConversations(convos, 'interview').map((c) => c.id), ['1']);
+      expect(filterConversations(convos, 'INTERVIEW').map((c) => c.id), ['1']);
       expect(filterConversations(convos, 'travel').map((c) => c.id), ['2']);
-      expect(filterConversations(convos, '  grammar  ').map((c) => c.id), ['3']);
+      expect(
+          filterConversations(convos, '  grammar  ').map((c) => c.id), ['3']);
     });
 
     test('message content matches', () {
@@ -76,13 +75,11 @@ void main() {
         {'role': 'assistant', 'content': 'Hi!'},
       ]);
       expect(await store.rename(saved.id, 'My trip'), isTrue);
-      final reloaded =
-          (await ChatHistoryStore(root: root).loadAll()).single;
+      final reloaded = (await ChatHistoryStore(root: root).loadAll()).single;
       expect(reloaded.title, 'My trip');
       expect(reloaded.id, saved.id);
       expect(reloaded.messages, saved.messages);
-      expect(
-          reloaded.createdAt.toIso8601String(),
+      expect(reloaded.createdAt.toIso8601String(),
           saved.createdAt.toIso8601String());
     });
 
@@ -197,8 +194,7 @@ void main() {
       expect(find.text('plan my goa trip'), findsOneWidget);
     });
 
-    testWidgets('search with no matches shows the empty state',
-        (tester) async {
+    testWidgets('search with no matches shows the empty state', (tester) async {
       final store = FakeHistoryStore([
         _convo('1', 'job interview tips please', 'job interview tips please'),
         _convo('2', 'plan my goa trip', 'plan my goa trip'),
@@ -218,8 +214,7 @@ void main() {
         _convo('2', 'plan my goa trip', 'plan my goa trip'),
       ]);
       await pumpHistory(tester, store);
-      await openMenu(
-          tester, find.byIcon(Icons.more_vert_rounded).first);
+      await openMenu(tester, find.byIcon(Icons.more_vert_rounded).first);
       await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       await tester.enterText(dialogField(), '  My edited title  ');
@@ -234,8 +229,7 @@ void main() {
         _convo('1', 'job interview tips please', 'job interview tips please'),
       ]);
       await pumpHistory(tester, store);
-      await openMenu(
-          tester, find.byIcon(Icons.more_vert_rounded).first);
+      await openMenu(tester, find.byIcon(Icons.more_vert_rounded).first);
       await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       await tester.enterText(dialogField(), 'Changed mind');
@@ -252,8 +246,7 @@ void main() {
         _convo('1', 'job interview tips please', 'job interview tips please'),
       ]);
       await pumpHistory(tester, store);
-      await openMenu(
-          tester, find.byIcon(Icons.more_vert_rounded).first);
+      await openMenu(tester, find.byIcon(Icons.more_vert_rounded).first);
       await tester.tap(find.text('Rename'));
       await tester.pumpAndSettle();
       await tester.enterText(dialogField(), '   ');
@@ -269,8 +262,7 @@ void main() {
         _convo('2', 'plan my goa trip', 'plan my goa trip'),
       ]);
       await pumpHistory(tester, store);
-      await openMenu(
-          tester, find.byIcon(Icons.more_vert_rounded).first);
+      await openMenu(tester, find.byIcon(Icons.more_vert_rounded).first);
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       // The confirm dialog names the conversation.
@@ -290,8 +282,7 @@ void main() {
         _convo('2', 'plan my goa trip', 'plan my goa trip'),
       ]);
       await pumpHistory(tester, store);
-      await openMenu(
-          tester, find.byIcon(Icons.more_vert_rounded).last);
+      await openMenu(tester, find.byIcon(Icons.more_vert_rounded).last);
       await tester.tap(find.text('Delete'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Delete').last);
@@ -309,8 +300,7 @@ void main() {
         _convo('1', 'hello detail', 'hello detail'),
       ]);
       await tester.pumpWidget(MaterialApp(
-        home: ChatDetailScreen(
-            conversation: store.items.single, store: store),
+        home: ChatDetailScreen(conversation: store.items.single, store: store),
       ));
       await tester.pumpAndSettle();
       expect(find.textContaining('hello detail'), findsWidgets);
@@ -388,8 +378,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(
           find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(TextField)),
+              of: find.byType(AlertDialog), matching: find.byType(TextField)),
           'Renamed from detail');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- API keys are encrypted with a key that never leaves this phone. A backup of
+     them could not be decrypted elsewhere, so they are left out. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="."/>
+</full-backup-content>

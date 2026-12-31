@@ -55,39 +55,36 @@ void main() {
   group('FishSpeechTtsService', () {
     test('prepares without any request when a cloud key is present', () async {
       var called = false;
-      final s = fish(
-          MockClient((_) async {
-            called = true;
-            return http.Response('', 500);
-          }),
-          FakeSink());
+      final s = fish(MockClient((_) async {
+        called = true;
+        return http.Response('', 500);
+      }), FakeSink());
       expect(await s.prepare(_cloud), isTrue);
       expect(called, isFalse);
       s.dispose();
     });
 
     test('prepares false when Fish is not configured at all', () async {
-      final s = fish(MockClient((_) async => http.Response('', 200)), FakeSink());
+      final s =
+          fish(MockClient((_) async => http.Response('', 200)), FakeSink());
       expect(await s.prepare(const ApiConfig(apiKey: 'sk')), isFalse);
       s.dispose();
     });
 
     test('self-hosted server is health-checked once per call', () async {
       final calls = <String>[];
-      final s = fish(
-          MockClient((req) async {
-            calls.add(req.url.path);
-            return http.Response('{"status":"ok"}', 200);
-          }),
-          FakeSink());
+      final s = fish(MockClient((req) async {
+        calls.add(req.url.path);
+        return http.Response('{"status":"ok"}', 200);
+      }), FakeSink());
       expect(await s.prepare(_selfHosted), isTrue);
       expect(calls, ['/v1/health']);
       s.dispose();
     });
 
     test('health failure means no Fish for this call', () async {
-      final s = fish(MockClient((_) async => http.Response('down', 503)),
-          FakeSink());
+      final s =
+          fish(MockClient((_) async => http.Response('down', 503)), FakeSink());
       expect(await s.prepare(_selfHosted), isFalse);
       s.dispose();
     });
@@ -98,15 +95,13 @@ void main() {
       String? auth;
       String? path;
       final sink = FakeSink();
-      final s = fish(
-          MockClient((req) async {
-            path = req.url.toString();
-            auth = req.headers['Authorization'];
-            body = jsonDecode(req.body) as Map<String, dynamic>;
-            return http.Response.bytes(
-                wavBytes(), 200, headers: {'content-type': 'audio/wav'});
-          }),
-          sink);
+      final s = fish(MockClient((req) async {
+        path = req.url.toString();
+        auth = req.headers['Authorization'];
+        body = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response.bytes(wavBytes(), 200,
+            headers: {'content-type': 'audio/wav'});
+      }), sink);
       expect(await s.prepare(_cloud), isTrue);
       expect(await s.speak('Hello there', _cloud), TtsOutcome.spoken);
       expect(path, 'https://api.fish.audio/v1/tts');
@@ -115,7 +110,8 @@ void main() {
       expect(body!['format'], 'wav');
       expect(body!['reference_id'], 'ref-1');
       expect(sink.played, hasLength(1));
-      expect(sink.existsAtPlay, isTrue, reason: 'bytes must exist while playing');
+      expect(sink.existsAtPlay, isTrue,
+          reason: 'bytes must exist while playing');
       s.dispose();
     });
 
@@ -126,7 +122,8 @@ void main() {
               headers: {'content-type': 'audio/wav'})),
           sink);
       final played = await _record(s, sink);
-      expect(File(played).existsSync(), isFalse, reason: 'no orphaned temp file');
+      expect(File(played).existsSync(), isFalse,
+          reason: 'no orphaned temp file');
       expect(_tmp.listSync().whereType<File>(), isEmpty);
       s.dispose();
     });
@@ -143,13 +140,10 @@ void main() {
     });
 
     test('timeout -> failed (engine falls back)', () async {
-      final s = fish(
-          MockClient((_) async {
-            await Future.delayed(const Duration(seconds: 5));
-            return http.Response.bytes(wavBytes(), 200);
-          }),
-          FakeSink(),
-          timeout: const Duration(milliseconds: 60));
+      final s = fish(MockClient((_) async {
+        await Future.delayed(const Duration(seconds: 5));
+        return http.Response.bytes(wavBytes(), 200);
+      }), FakeSink(), timeout: const Duration(milliseconds: 60));
       expect(await s.speak('hi', _cloud), TtsOutcome.failed);
       s.dispose();
     });
@@ -171,8 +165,8 @@ void main() {
     });
 
     test('500 -> failed', () async {
-      final s = fish(MockClient((_) async => http.Response('boom', 500)),
-          FakeSink());
+      final s =
+          fish(MockClient((_) async => http.Response('boom', 500)), FakeSink());
       expect(await s.speak('hi', _cloud), TtsOutcome.failed);
       s.dispose();
     });
@@ -191,8 +185,8 @@ void main() {
     test('empty audio bytes are rejected', () async {
       final sink = FakeSink();
       final s = fish(
-          MockClient(
-              (_) async => http.Response.bytes([], 200, headers: {'content-type': 'audio/wav'})),
+          MockClient((_) async => http.Response.bytes([], 200,
+              headers: {'content-type': 'audio/wav'})),
           sink);
       expect(await s.speak('hi', _cloud), TtsOutcome.failed);
       expect(sink.played, isEmpty);
@@ -200,13 +194,11 @@ void main() {
     });
 
     test('stop() during a fetch reports interrupted, not failed', () async {
-      final s = fish(
-          MockClient((_) async {
-            await Future.delayed(const Duration(milliseconds: 120));
-            return http.Response.bytes(wavBytes(), 200,
-                headers: {'content-type': 'audio/wav'});
-          }),
-          FakeSink());
+      final s = fish(MockClient((_) async {
+        await Future.delayed(const Duration(milliseconds: 120));
+        return http.Response.bytes(wavBytes(), 200,
+            headers: {'content-type': 'audio/wav'});
+      }), FakeSink());
       expect(await s.prepare(_cloud), isTrue);
       final fut = s.speak('hi', _cloud);
       await Future.delayed(const Duration(milliseconds: 20));
@@ -243,8 +235,8 @@ void main() {
       // No FlutterTts engine exists in a unit test, so prepare() reports
       // false instead of pretending it is ready.
       final s = AndroidTtsService();
-      expect(await s.speak('hi', const ApiConfig(apiKey: 'k')),
-          TtsOutcome.failed);
+      expect(
+          await s.speak('hi', const ApiConfig(apiKey: 'k')), TtsOutcome.failed);
       expect(await s.prepare(const ApiConfig(apiKey: 'k')), isFalse);
       await s.stop();
       s.dispose();

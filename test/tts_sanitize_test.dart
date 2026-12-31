@@ -10,8 +10,7 @@ void main() {
     });
 
     test('strips markdown emphasis but keeps words', () {
-      expect(sanitizeForTts('**bold** and _italic_'),
-          'bold and italic');
+      expect(sanitizeForTts('**bold** and _italic_'), 'bold and italic');
     });
 
     test('removes heading marks and list bullets', () {
@@ -58,8 +57,7 @@ void main() {
 
   group('splitSentences', () {
     test('splits on sentence punctuation', () {
-      final parts =
-          splitSentences('One. Two! Three?');
+      final parts = splitSentences('One. Two! Three?');
       expect(parts.length, 3);
       expect(parts.first, 'One.');
     });

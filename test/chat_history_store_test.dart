@@ -46,8 +46,8 @@ void main() {
     final loaded = (await ChatHistoryStore(root: root).loadAll()).single;
     expect(loaded.id, saved.id);
     expect(loaded.title, saved.title);
-    expect(loaded.createdAt.toIso8601String(),
-        saved.createdAt.toIso8601String());
+    expect(
+        loaded.createdAt.toIso8601String(), saved.createdAt.toIso8601String());
   });
 
   test('a malformed file is quarantined, the rest still loads', () async {
@@ -62,7 +62,8 @@ void main() {
   test('writes are atomic: no .tmp file survives a completed save', () async {
     await store.save(existing);
     expect(root.listSync().where((f) => f.path.endsWith('.tmp')), isEmpty);
-    expect(root.listSync().where((f) => f.path.endsWith('.json')), hasLength(1));
+    expect(
+        root.listSync().where((f) => f.path.endsWith('.json')), hasLength(1));
   });
 
   test('stored files never contain a key', () async {

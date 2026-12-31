@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
-import '../config.dart';
 import 'settings_store.dart';
 
 /// What Lyra can actually see. There is no Lyra server, so this describes the
@@ -32,7 +31,8 @@ enum NetStatus {
 class NetworkStatusService {
   final http.Client _client;
   Future<NetStatus>? _inFlight;
-  NetworkStatusService({http.Client? client}) : _client = client ?? http.Client();
+  NetworkStatusService({http.Client? client})
+      : _client = client ?? http.Client();
 
   Future<NetStatus> probe(ApiConfig config) {
     final pending = _inFlight;
@@ -46,7 +46,7 @@ class NetworkStatusService {
   Future<NetStatus> _probe(ApiConfig config) async {
     try {
       final res = await _client
-          .get(Uri.parse('${LyraConfig.openrouterBaseUrl}/models'))
+          .get(Uri.parse('${config.apiBaseUrl}/models'))
           .timeout(const Duration(seconds: 8));
       // Any HTTP answer proves the route works. 401 here would mean the models
       // list became authenticated; that is still a reachable provider.

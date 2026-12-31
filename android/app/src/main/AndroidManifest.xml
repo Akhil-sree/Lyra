@@ -13,7 +13,10 @@
         </intent>
     </queries>
     <application
-        android:label="lyra"
+        android:label="Lyra"
+        android:usesCleartextTraffic="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

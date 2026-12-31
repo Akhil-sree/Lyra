@@ -14,7 +14,9 @@ import 'settings_store.dart';
 /// Result of one synthesis attempt. [interrupted] is distinct from [failed]
 /// because a barge-in must not be mistaken for a broken voice engine — it
 /// must not fall back and speak the stale reply.
-enum TtsOutcome { spoken, failed, interrupted }
+/// [noVoice] means the phone has no voice for the language: reading it with
+/// another language's voice would be silence or noise.
+enum TtsOutcome { spoken, failed, interrupted, noVoice }
 
 /// Voice engine. PRIMARY = [FishSpeechTtsService], FALLBACK = [AndroidTtsService].
 abstract class TtsService {
@@ -24,6 +26,12 @@ abstract class TtsService {
   Future<bool> prepare(ApiConfig config);
 
   Future<TtsOutcome> speak(String text, ApiConfig config);
+
+  /// [text] will be spoken next: fetch its audio now, to avoid a gap.
+  void preload(String text, ApiConfig config);
+
+  /// Called when sound begins, for measuring delays.
+  void Function()? onStart;
 
   /// Stops playback and releases anything waiting on it.
   Future<void> stop();
@@ -55,6 +63,7 @@ class FishSpeechTtsService implements TtsService {
 
   AudioSink? _sink;
   int _generation = 0;
+  ({String text, ApiConfig config, Future<Uint8List?> audio})? _next;
 
   FishSpeechTtsService({
     http.Client? client,
@@ -65,6 +74,9 @@ class FishSpeechTtsService implements TtsService {
         _injectedSink = sink,
         _tempDir = tempDir ?? getTemporaryDirectory,
         _timeout = timeout;
+
+  @override
+  void Function()? onStart;
 
   @override
   String get label => 'fish_speech';
@@ -108,6 +120,50 @@ class FishSpeechTtsService implements TtsService {
       return TtsOutcome.failed;
     }
     final myGen = ++_generation;
+    final next = _next;
+    _next = null;
+    final ready = next?.text == text && identical(next?.config, config);
+    final early = ready ? await next!.audio : null;
+    if (myGen != _generation) return TtsOutcome.interrupted;
+    // One short second try, so a single hiccup does not cost the voice.
+    final audio = early ??
+        await _fetch(text, config, ready ? const Duration(seconds: 8) : null);
+    if (myGen != _generation) return TtsOutcome.interrupted;
+    if (audio == null) return TtsOutcome.failed;
+    try {
+      final dir = await _tempDir();
+      final path =
+          '${dir.path}/lyra_fish_${DateTime.now().microsecondsSinceEpoch}.wav';
+      final file = File(path);
+      try {
+        await file.writeAsBytes(audio, flush: true);
+        if (myGen != _generation) return TtsOutcome.interrupted;
+        onStart?.call();
+        await sink.playFile(path);
+      } finally {
+        // Never leave audio on disk, whatever happened above.
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+      }
+      _log('fish_ok bytes=${audio.length}');
+      return myGen == _generation ? TtsOutcome.spoken : TtsOutcome.interrupted;
+    } catch (e) {
+      _log('fish_error stage=play reason=${e.runtimeType}');
+      return TtsOutcome.failed;
+    }
+  }
+
+  @override
+  void preload(String text, ApiConfig config) {
+    if (config.fishBaseUrl.isEmpty || text.trim().isEmpty) return;
+    _next = (text: text, config: config, audio: _fetch(text, config));
+  }
+
+  /// The audio for [text], or null when Fish could not make it. Never throws.
+  Future<Uint8List?> _fetch(String text, ApiConfig config,
+      [Duration? limit]) async {
+    final base = config.fishBaseUrl;
     try {
       final headers = <String, String>{'Content-Type': 'application/json'};
       final key = config.fishKey.trim();
@@ -119,51 +175,34 @@ class FishSpeechTtsService implements TtsService {
       final res = await _client
           .post(Uri.parse('$base/v1/tts'),
               headers: headers, body: jsonEncode(body))
-          .timeout(_timeout);
-      if (myGen != _generation) return TtsOutcome.interrupted;
-
+          .timeout(limit ?? _timeout);
       if (res.statusCode == 401 || res.statusCode == 403) {
         _log('fish_auth status=${res.statusCode}');
-        return TtsOutcome.failed;
+        return null;
       }
       if (res.statusCode < 200 || res.statusCode >= 300) {
         _log('fish_error status=${res.statusCode}');
-        return TtsOutcome.failed;
+        return null;
       }
       final audio = res.bodyBytes;
       if (!_isAudio(res.headers['content-type'] ?? '', audio)) {
-        _log('fish_bad_audio content_type=${res.headers['content-type']} bytes=${audio.length}');
-        return TtsOutcome.failed;
+        _log(
+            'fish_bad_audio content_type=${res.headers['content-type']} bytes=${audio.length}');
+        return null;
       }
-      if (myGen != _generation) return TtsOutcome.interrupted;
-
-      final dir = await _tempDir();
-      final path =
-          '${dir.path}/lyra_fish_${DateTime.now().microsecondsSinceEpoch}.wav';
-      final file = File(path);
-      try {
-        await file.writeAsBytes(audio, flush: true);
-        await sink.playFile(path);
-      } finally {
-        // Never leave audio on disk, whatever happened above.
-        try {
-          if (await file.exists()) await file.delete();
-        } catch (_) {}
-      }
-      _log('fish_ok bytes=${audio.length}');
-      return myGen == _generation ? TtsOutcome.spoken : TtsOutcome.interrupted;
+      return audio;
     } on TimeoutException {
       _log('fish_timeout');
-      return TtsOutcome.failed;
+      return null;
     } on SocketException {
       _log('fish_unavailable stage=connect');
-      return TtsOutcome.failed;
+      return null;
     } on http.ClientException {
       _log('fish_unavailable stage=request');
-      return TtsOutcome.failed;
+      return null;
     } catch (e) {
       _log('fish_error reason=${e.runtimeType}');
-      return TtsOutcome.failed;
+      return null;
     }
   }
 
@@ -181,6 +220,7 @@ class FishSpeechTtsService implements TtsService {
   @override
   Future<void> stop() async {
     _generation++; // invalidate an in-flight fetch
+    _next = null;
     try {
       await _sink?.stop();
     } catch (_) {}
@@ -202,6 +242,7 @@ class FishSpeechTtsService implements TtsService {
 /// usable when Fish Speech is unconfigured, unreachable or broken.
 class AndroidTtsService implements TtsService {
   FlutterTts? _tts;
+  bool _hasVoice = true;
   final FlutterTts? _injected;
   final Duration _prepareLimit;
   final Duration Function(String text, double rate) _speakLimit;
@@ -215,21 +256,29 @@ class AndroidTtsService implements TtsService {
         _speakLimit = speakLimit;
 
   /// About three times the normal speaking time, so only a stuck engine hits it.
-  static Duration _defaultSpeakLimit(String text, double rate) => Duration(
-      milliseconds: 15000 + (text.length * 200 * 0.48 / rate).round());
+  static Duration _defaultSpeakLimit(String text, double rate) =>
+      Duration(milliseconds: 15000 + (text.length * 200 * 0.48 / rate).round());
+
+  @override
+  void Function()? onStart;
 
   @override
   String get label => 'flutter_tts';
 
   @override
   Future<bool> prepare(ApiConfig config) async {
-    _tts ??= _injected ?? FlutterTts();
+    if (_tts == null) {
+      _tts = _injected ?? FlutterTts();
+      _tts!.setStartHandler(() => onStart?.call());
+    }
     final tts = _tts!;
     try {
       // The plugin queues calls until an engine binds, which never happens on
       // a phone without one, so the call must not wait on it forever.
       await () async {
-        await tts.setLanguage(config.language);
+        // Android only understands `te-IN`; `te_IN` was silently ignored.
+        _hasVoice =
+            await tts.setLanguage(config.language.replaceAll('_', '-')) != 0;
         await tts.setSpeechRate(config.speechRate);
         await tts.setPitch(1.15);
         await tts.setVolume(1.0);
@@ -246,6 +295,7 @@ class AndroidTtsService implements TtsService {
   Future<TtsOutcome> speak(String text, ApiConfig config) async {
     final tts = _tts;
     if (tts == null || text.trim().isEmpty) return TtsOutcome.failed;
+    if (!_hasVoice) return TtsOutcome.noVoice;
     try {
       final result =
           await tts.speak(text).timeout(_speakLimit(text, config.speechRate));
@@ -257,6 +307,10 @@ class AndroidTtsService implements TtsService {
       return TtsOutcome.failed;
     }
   }
+
+  /// The phone's own voice starts at once.
+  @override
+  void preload(String text, ApiConfig config) {}
 
   @override
   Future<void> stop() async {
@@ -275,8 +329,7 @@ class AndroidTtsService implements TtsService {
     tts?.stop().ignore();
   }
 
-  static void _log(String message) =>
-      developer.log(message, name: 'lyra.tts');
+  static void _log(String message) => developer.log(message, name: 'lyra.tts');
 }
 
 /// just_audio playback of a local file. One subscription per utterance,
@@ -320,8 +373,8 @@ class JustAudioSink implements AudioSink {
       // Not awaited: play() may never complete if audio focus is refused, so
       // the time limit below is what guarantees the turn moves on.
       _player.play().catchError(fail);
-      await done.future.timeout(
-          (length ?? const Duration(minutes: 2)) + _playbackGrace);
+      await done.future
+          .timeout((length ?? const Duration(minutes: 2)) + _playbackGrace);
     } catch (_) {
       _player.stop().ignore();
       rethrow;

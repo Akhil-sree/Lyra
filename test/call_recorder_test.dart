@@ -11,8 +11,11 @@ class FlakyStore extends ChatHistoryStore {
   FlakyStore({super.root});
   bool fail = true;
   @override
-  Future<ChatConversation> save(List<Map<String, String>> messages) =>
-      fail ? Future.error(const FileSystemException('full')) : super.save(messages);
+  Future<ChatConversation> save(List<Map<String, String>> messages,
+          {Map<String, String> meta = const {}, String? title}) =>
+      fail
+          ? Future.error(const FileSystemException('full'))
+          : super.save(messages);
 }
 
 void main() {
@@ -26,8 +29,7 @@ void main() {
 
   test('messages after an autosave extend the same conversation', () async {
     final learned = <List<Map<String, String>>>[];
-    final rec =
-        CallRecorder(store, onNewMessages: (m) async => learned.add(m));
+    final rec = CallRecorder(store, onNewMessages: (m) async => learned.add(m));
     final history = [user('one'), lyra('1')];
     await rec.save(history);
     await rec.save(history); // nothing new
@@ -46,6 +48,30 @@ void main() {
     await rec.save([user('second')]);
     expect((await store.loadAll()).map((c) => c.title),
         unorderedEquals(['first', 'second']));
+  });
+
+  test('a continued chat grows, and learns only from what is new', () async {
+    final first =
+        await store.save([user('one'), lyra('1')], meta: {'tone': 'x'});
+    final learned = <String?>[];
+    final rec = CallRecorder(store,
+        onNewMessages: (m) async => learned.addAll(m.map((x) => x['content'])));
+    rec.resume(first.id, 2);
+    await rec.finish([user('one'), lyra('1'), user('two'), lyra('2')]);
+    final c = (await store.loadAll()).single;
+    expect((c.id, c.messages.length, c.meta['tone']), (first.id, 4, 'x'));
+    expect(learned, ['two', '2']);
+  });
+
+  test('a full chat goes on in linked ones', () async {
+    final rec = CallRecorder(store);
+    rec.rollOver([user('Travel'), lyra('1')]); // deliberately not awaited
+    rec.rollOver([user('more'), lyra('2')]);
+    await rec.finish([user('end'), lyra('3')]);
+    final all = {for (final c in await store.loadAll()) c.title: c};
+    expect(all.keys, unorderedEquals(['Travel', 'Travel (2)', 'Travel (3)']));
+    expect(all['Travel (2)']!.meta['continues'], all['Travel']!.id);
+    expect(all['Travel (3)']!.meta['continues'], all['Travel (2)']!.id);
   });
 
   test('a rename during the call survives the next save', () async {

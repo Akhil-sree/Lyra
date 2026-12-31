@@ -7,12 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lyra/screens/call_screen.dart';
 import 'package:lyra/services/call_engine.dart';
 import 'package:lyra/services/chat_history_store.dart';
+import 'package:lyra/services/tutor_prefs.dart';
 
 import 'call_engine_test.dart' show Rig;
 
 /// Keeps the tests off the network: the font download stays pending (the
 /// fallback font is used) and the connection probe reports offline.
-class _NoNetwork extends HttpOverrides {
+class NoNetwork extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) => _NoNetworkClient();
 }
@@ -26,6 +27,12 @@ class _NoNetworkClient extends Fake implements HttpClient {
 
   @override
   void close({bool force = false}) {}
+}
+
+/// Lyra waits for the learner, so these tests control every turn.
+class QuietPrefs extends TutorPrefsStore {
+  @override
+  Future<TutorPrefs> load() async => const TutorPrefs(lyraStarts: false);
 }
 
 void main() {
@@ -46,25 +53,42 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
-    HttpOverrides.global = _NoNetwork();
+    HttpOverrides.global = NoNetwork();
     final r = Rig();
-    await tester.pumpWidget(
-        MaterialApp(home: CallScreen(engine: r.engine, chatStore: store)));
+    await tester.pumpWidget(MaterialApp(
+        home: CallScreen(
+            engine: r.engine, chatStore: store, prefsStore: QuietPrefs())));
     await settle(tester);
     return r;
   }
 
-  testWidgets('main button says start call when idle, interrupt in a call',
+  testWidgets('main button starts a call that looks like a phone call',
       (tester) async {
     final r = await open(tester);
-    expect(find.text('start call'), findsOneWidget);
-    expect(find.text('interrupt'), findsNothing);
+    expect(find.text('Call'), findsOneWidget);
+    expect(find.text('Learning'), findsOneWidget);
+    expect(find.text('End call'), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.tap(find.byIcon(Icons.call_rounded));
     await settle(tester);
     expect(r.engine.state, CallState.listening);
-    expect(find.text('start call'), findsNothing);
-    expect(find.text('interrupt'), findsOneWidget);
+    expect(find.text('Call'), findsNothing);
+    for (final b in [
+      'Lyra',
+      'Mute',
+      'Interrupt',
+      'Notes',
+      'Repeat',
+      'Slower',
+      'Learning',
+      'End call',
+    ]) {
+      expect(find.text(b), findsOneWidget, reason: b);
+    }
+    await tester.tap(find.text('Mute'));
+    await settle(tester);
+    expect(r.engine.muted, isTrue);
+    expect(find.text('Muted'), findsOneWidget);
   });
 
   for (final (size, scale) in [
@@ -77,7 +101,7 @@ void main() {
         (tester) async {
       final r = await open(tester, size, scale);
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+      await tester.tap(find.byIcon(Icons.call_rounded));
       await settle(tester);
       expect(r.engine.state, CallState.listening);
       expect(tester.takeException(), isNull);
@@ -87,7 +111,7 @@ void main() {
   testWidgets('leaving the app saves at once, without the debounce',
       (tester) async {
     final r = await open(tester);
-    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.tap(find.byIcon(Icons.call_rounded));
     await settle(tester);
     r.stt.emit('hello', finalResult: true);
     await settle(tester);
@@ -118,7 +142,7 @@ void main() {
   testWidgets('talk after a mid-call autosave still reaches history',
       (tester) async {
     final r = await open(tester);
-    await tester.tap(find.byIcon(Icons.play_arrow_rounded));
+    await tester.tap(find.byIcon(Icons.call_rounded));
     await settle(tester);
     r.stt.emit('before the pause', finalResult: true);
     await settle(tester);
@@ -127,8 +151,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await settle(tester);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    expect((await tester.runAsync(store.loadAll))!.single.messages,
-        hasLength(2));
+    expect(
+        (await tester.runAsync(store.loadAll))!.single.messages, hasLength(2));
 
     r.stt.emit('after the pause', finalResult: true);
     await settle(tester);
@@ -144,8 +168,8 @@ void main() {
 /// Lets real file and plugin futures finish, then rebuilds.
 Future<void> settle(WidgetTester tester) async {
   for (var i = 0; i < 20; i++) {
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     await tester.pump(const Duration(milliseconds: 20));
   }
 }

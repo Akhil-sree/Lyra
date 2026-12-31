@@ -1,7 +1,11 @@
 import 'dart:math';
 
-import 'grammar_correction.dart';
+import 'languages.dart';
+import 'learning_profile.dart';
+import 'tutor_reply.dart';
 import 'vocabulary_store.dart';
+
+export 'languages.dart' show countWords;
 
 /// Fluency analytics over measured data only.
 ///
@@ -45,9 +49,6 @@ const Map<String, String> metricLimits = {
       'Clearly-labelled practice estimates unless an acoustic provider is configured.',
 };
 
-int countWords(String s) =>
-    s.trim().isEmpty ? 0 : s.trim().split(RegExp(r'\s+')).length;
-
 /// Build stats from one saved conversation. [correctionCount] = parsed
 /// suffixes in assistant turns. [speakingSeconds] should exclude playback;
 /// pass 0/unknown to leave the rate null rather than fake it.
@@ -64,8 +65,7 @@ SessionStats statsForConversation(
   int corrections = correctionCount ?? 0;
   if (correctionCount == null) {
     for (final m in messages) {
-      if (m['role'] == 'assistant' &&
-          parseCorrectionSuffix(m['content'] ?? '') != null) {
+      if (m['role'] == 'assistant' && correctionOf(m) != null) {
         corrections++;
       }
     }
@@ -80,8 +80,7 @@ SessionStats statsForConversation(
     userWords: words,
     corrections: corrections,
     speechRateWpm: wpm,
-    avgUtteranceWords:
-        userTurns.isEmpty ? null : words / userTurns.length,
+    avgUtteranceWords: userTurns.isEmpty ? null : words / userTurns.length,
   );
 }
 
@@ -122,12 +121,14 @@ String weeklySummary({
   b.writeln('$sessions session(s), $speakingMinutes min speaking.');
   b.writeln('Streak: $streakDays day(s). Reviews due: $dueReviews.');
   if (errorsPer100 != null) {
-    b.writeln('Grammar flags: ${errorsPer100.toStringAsFixed(1)} per 100 words.');
+    b.writeln(
+        'Grammar flags: ${errorsPer100.toStringAsFixed(1)} per 100 words.');
   } else {
     b.writeln('Grammar flags: no user words measured yet.');
   }
   if (recall != null) {
-    b.writeln('Vocabulary recall: ${(recall * 100).round()}% on graded reviews.');
+    b.writeln(
+        'Vocabulary recall: ${(recall * 100).round()}% on graded reviews.');
   } else {
     b.writeln('Vocabulary recall: no graded reviews yet.');
   }
@@ -180,3 +181,18 @@ List<Assessment> reassessmentsDue(
 
 double round1(double v) => (v * 10).roundToDouble() / 10;
 double clampWpm(double wpm) => min(max(wpm, 0), 300);
+
+/// How long the learner's answers are now compared with before, or null until
+/// there are four practice days to compare. Longer answers usually mean more
+/// ease with speaking; this is an indicator, not a score.
+({double before, double now})? answerLengthTrend(List<PracticeSample> samples) {
+  if (samples.length < 4) return null;
+  final half = samples.length ~/ 2;
+  double average(List<PracticeSample> s) =>
+      s.fold(0, (n, x) => n + x.words) /
+      max(1, s.fold(0, (n, x) => n + x.turns));
+  return (
+    before: average(samples.sublist(0, half)),
+    now: average(samples.sublist(half)),
+  );
+}

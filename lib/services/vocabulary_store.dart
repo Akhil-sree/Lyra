@@ -18,6 +18,10 @@ class VocabEntry {
   final String example;
   final String context;
   final List<String> synonyms;
+  final String pronunciation; // a simple respelling
+  final String tone;
+  final String usage; // when to use or avoid it
+  final String language;
   final int repetitions;
   final double ease; // >= 1.3
   final int intervalDays;
@@ -33,6 +37,10 @@ class VocabEntry {
     this.example = '',
     this.context = '',
     this.synonyms = const [],
+    this.pronunciation = '',
+    this.tone = '',
+    this.usage = '',
+    this.language = 'en',
     this.repetitions = 0,
     this.ease = 2.5,
     this.intervalDays = 0,
@@ -49,6 +57,10 @@ class VocabEntry {
         'example': example,
         'context': context,
         'synonyms': synonyms,
+        'pronunciation': pronunciation,
+        'tone': tone,
+        'usage': usage,
+        'language': language,
         'repetitions': repetitions,
         'ease': ease,
         'intervalDays': intervalDays,
@@ -65,6 +77,10 @@ class VocabEntry {
         example: j['example'] as String? ?? '',
         context: j['context'] as String? ?? '',
         synonyms: (j['synonyms'] as List? ?? []).whereType<String>().toList(),
+        pronunciation: j['pronunciation'] as String? ?? '',
+        tone: j['tone'] as String? ?? '',
+        usage: j['usage'] as String? ?? '',
+        language: j['language'] as String? ?? 'en',
         repetitions: (j['repetitions'] as num?)?.toInt() ?? 0,
         ease: ((j['ease'] as num?)?.toDouble() ?? 2.5).clamp(1.3, 3.0),
         intervalDays: (j['intervalDays'] as num?)?.toInt() ?? 0,
@@ -85,9 +101,34 @@ bool isWorthSaving(String term, Set<String> existing) {
   if (t.isEmpty || t.length > 60) return false;
   if (existing.contains(t)) return false;
   const stop = {
-    'the', 'a', 'an', 'it', 'is', 'are', 'was', 'were', 'i', 'you', 'we',
-    'they', 'he', 'she', 'and', 'or', 'but', 'so', 'very', 'really', 'just',
-    'like', 'yeah', 'ok', 'okay', 'hmm', 'uh', 'um'
+    'the',
+    'a',
+    'an',
+    'it',
+    'is',
+    'are',
+    'was',
+    'were',
+    'i',
+    'you',
+    'we',
+    'they',
+    'he',
+    'she',
+    'and',
+    'or',
+    'but',
+    'so',
+    'very',
+    'really',
+    'just',
+    'like',
+    'yeah',
+    'ok',
+    'okay',
+    'hmm',
+    'uh',
+    'um'
   };
   if (stop.contains(t)) return false;
   if (RegExp(r'^[a-z]$').hasMatch(t)) return false;
@@ -97,8 +138,8 @@ bool isWorthSaving(String term, Set<String> existing) {
 /// SM-2-lite grade step. [grade] 0..5 (>=3 = recalled). [today] yyyy-mm-dd.
 VocabEntry gradeEntry(VocabEntry e, int grade, String today) {
   final g = grade.clamp(0, 5);
-  double ease = (e.ease + (0.1 - (5 - g) * (0.08 + (5 - g) * 0.02)))
-      .clamp(1.3, 3.0);
+  double ease =
+      (e.ease + (0.1 - (5 - g) * (0.08 + (5 - g) * 0.02))).clamp(1.3, 3.0);
   int reps = e.repetitions;
   int interval = e.intervalDays;
   if (g < 3) {
@@ -116,7 +157,11 @@ VocabEntry gradeEntry(VocabEntry e, int grade, String today) {
   }
   final attempts = e.attempts + 1;
   final correct = e.correct + (g >= 3 ? 1 : 0);
-  final status = reps >= 4 && ease >= 2.2 ? 'mastered' : reps >= 1 ? 'reviewing' : 'learning';
+  final status = reps >= 4 && ease >= 2.2
+      ? 'mastered'
+      : reps >= 1
+          ? 'reviewing'
+          : 'learning';
   DateTime next;
   try {
     next = DateTime.parse(today).add(Duration(days: interval));
@@ -132,6 +177,10 @@ VocabEntry gradeEntry(VocabEntry e, int grade, String today) {
     example: e.example,
     context: e.context,
     synonyms: e.synonyms,
+    pronunciation: e.pronunciation,
+    tone: e.tone,
+    usage: e.usage,
+    language: e.language,
     repetitions: reps,
     ease: ease,
     intervalDays: interval,
@@ -142,8 +191,9 @@ VocabEntry gradeEntry(VocabEntry e, int grade, String today) {
   );
 }
 
-List<VocabEntry> dueEntries(List<VocabEntry> all, String today) =>
-    all.where((e) => e.nextReview == null || e.nextReview!.compareTo(today) <= 0).toList();
+List<VocabEntry> dueEntries(List<VocabEntry> all, String today) => all
+    .where((e) => e.nextReview == null || e.nextReview!.compareTo(today) <= 0)
+    .toList();
 
 /// One drill prompt per exercise kind. Deterministic strings; the spoken
 /// answer is graded by the tutor, the grade feeds [gradeEntry].
@@ -154,7 +204,8 @@ String drillPrompt(VocabEntry e, String kind) {
     case 'sentence':
       return "Use '${e.display}' in a new sentence.";
     case 'cloze':
-      final ex = e.example.isEmpty ? "I learned '${e.display}' today." : e.example;
+      final ex =
+          e.example.isEmpty ? "I learned '${e.display}' today." : e.example;
       return 'Complete it: ${ex.replaceAll(RegExp(RegExp.escape(e.display), caseSensitive: false), '___')}';
     case 'choose':
       return "Which fits better — '${e.display}' or a simpler word? Say a sentence with it.";
@@ -212,6 +263,10 @@ class VocabularyStore {
       example: e.example,
       context: e.context,
       synonyms: e.synonyms,
+      pronunciation: e.pronunciation,
+      tone: e.tone,
+      usage: e.usage,
+      language: e.language,
     ));
     await _saveAll(all);
     return true;

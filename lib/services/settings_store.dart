@@ -14,7 +14,9 @@ import '../config.dart';
 /// - fishKey: Fish Speech API key. Empty = unauthenticated self-hosted server.
 /// - ttsVoice: optional Fish Speech reference_id. Empty = server default voice.
 /// - speechRate: android-TTS fallback rate (0.1-1.0, Flutter's 0..1 scale).
-/// - language: STT locale, e.g. en_US.
+/// - language: accent for speech and voice, e.g. en_US or en_GB. Which language
+///   is spoken is chosen in [LanguagePrefs].
+/// - aiBaseUrl: optional OpenAI-compatible endpoint. Empty = OpenRouter.
 class ApiConfig {
   final String apiKey;
   final String model;
@@ -23,6 +25,7 @@ class ApiConfig {
   final String ttsVoice;
   final double speechRate;
   final String language;
+  final String aiBaseUrl;
 
   const ApiConfig({
     required this.apiKey,
@@ -32,7 +35,29 @@ class ApiConfig {
     this.ttsVoice = '',
     this.speechRate = 0.48,
     this.language = 'en_US',
+    this.aiBaseUrl = '',
   });
+
+  /// The same profile speaking another language or at another speed.
+  ApiConfig withVoice({required String language, required double speechRate}) =>
+      ApiConfig(
+        apiKey: apiKey,
+        model: model,
+        fishUrl: fishUrl,
+        fishKey: fishKey,
+        ttsVoice: ttsVoice,
+        speechRate: speechRate,
+        language: language,
+        aiBaseUrl: aiBaseUrl,
+      );
+
+  String get apiBaseUrl {
+    final url = aiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    return url.isEmpty ? LyraConfig.openrouterBaseUrl : url;
+  }
+
+  bool get usesOpenRouter =>
+      Uri.tryParse(apiBaseUrl)?.host.endsWith('openrouter.ai') ?? false;
 
   /// A profile can drive a conversation only with an OpenRouter key.
   bool get isConfigured => apiKey.trim().isNotEmpty;
@@ -72,6 +97,7 @@ class ApiConfig {
         'ttsVoice': ttsVoice,
         'speechRate': speechRate.toString(),
         'language': language,
+        'aiBaseUrl': aiBaseUrl,
       };
 
   /// Legacy `backendUrl`/`baseUrl` (the retired FastAPI URL) are read and
@@ -84,7 +110,9 @@ class ApiConfig {
         fishKey: json['fishKey'] ?? '',
         ttsVoice: json['ttsVoice'] ?? '',
         speechRate: double.tryParse(json['speechRate'] ?? '') ?? 0.48,
-        language: (json['language'] ?? '').isEmpty ? 'en_US' : json['language']!,
+        language:
+            (json['language'] ?? '').isEmpty ? 'en_US' : json['language']!,
+        aiBaseUrl: json['aiBaseUrl'] ?? '',
       );
 }
 
@@ -92,6 +120,7 @@ class SettingsStore {
   static const _storage = FlutterSecureStorage();
   static const _kConfigs = 'lyra_configs';
   static const _kActive = 'lyra_active_index';
+  static const _legacyKeys = ['lyra_api_key', 'lyra_model', 'lyra_voice'];
 
   Future<List<ApiConfig>> loadAll() async {
     final raw = await _storage.read(key: _kConfigs);
@@ -137,6 +166,13 @@ class SettingsStore {
         key: _kConfigs,
         value: jsonEncode(configs.map((c) => c.toJson()).toList()));
     await _storage.write(key: _kActive, value: activeIndex.toString());
+    // The key now lives in the profile list. Without this, a key the user
+    // deletes would survive in the entry an old version wrote.
+    for (final old in _legacyKeys) {
+      try {
+        await _storage.delete(key: old);
+      } catch (_) {}
+    }
   }
 
   Future<void> save(ApiConfig c) async {

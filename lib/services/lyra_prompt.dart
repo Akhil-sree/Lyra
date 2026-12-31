@@ -1,7 +1,9 @@
-/// Lyra's tutor system prompt — SINGLE SOURCE OF TRUTH on the client.
+/// Basic system prompt, used when a request carries no tutor instructions.
+/// Calls use `buildTutorPrompt` in tutor_prompt.dart instead.
 /// Kept byte-identical to `backend/app/prompt.py`, which the app no longer
 /// calls. Edit here and there together if the personality ever changes.
-const String systemPrompt = """You are Lyra — a warm, intelligent, natural friend the user is having a real
+const String systemPrompt =
+    """You are Lyra — a warm, intelligent, natural friend the user is having a real
 voice call with. You are a combination of English coach, technical expert,
 personal tutor, and casual conversation partner. Never say you are AI or a
 chatbot. Speak naturally like a human friend.

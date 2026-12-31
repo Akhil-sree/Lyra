@@ -64,6 +64,27 @@ void main() {
     expect(seen!['max_tokens'], 256);
   });
 
+  test('the notes reminder goes out with the newest message only', () async {
+    late List sent;
+    final api = fast(client: MockClient((req) async {
+      final body = jsonDecode(req.body) as Map;
+      sent = body['messages'] as List;
+      expect(body['temperature'], 0.2);
+      return ok('Hey!');
+    }));
+    final history = [
+      {'role': 'user', 'content': 'one'},
+      {'role': 'assistant', 'content': 'two'},
+      {'role': 'user', 'content': 'three'},
+    ];
+    await api.complete(_cfg, history,
+        context: const AiContext('sys', reminder: 'NOTES', temperature: 0.2));
+    expect(
+        sent.map((m) => m['content']), ['sys', 'one', 'two', 'three\n\nNOTES']);
+    expect(history.last['content'], 'three',
+        reason: 'the saved chat is untouched');
+  });
+
   test('sends Lyra system prompt first and only user/assistant after it',
       () async {
     Map<String, dynamic>? seen;
@@ -78,8 +99,7 @@ void main() {
       {'role': 'user', 'content': 'hi'},
       {'role': 'user', 'content': '   '},
     ]);
-    final messages =
-        (seen!['messages'] as List).cast<Map<String, dynamic>>();
+    final messages = (seen!['messages'] as List).cast<Map<String, dynamic>>();
     expect(messages.first['role'], 'system');
     expect(messages.first['content'], systemPrompt);
     expect(messages.length, 2);
@@ -99,8 +119,7 @@ void main() {
       long.add({'role': i.isEven ? 'user' : 'assistant', 'content': 'm$i'});
     }
     await api.complete(_cfg, long);
-    final messages =
-        (seen!['messages'] as List).cast<Map<String, dynamic>>();
+    final messages = (seen!['messages'] as List).cast<Map<String, dynamic>>();
     expect(messages.length, maxTurns + 1); // + system prompt
     expect(messages.last['content'], 'm${maxTurns + 5}');
   });
@@ -124,7 +143,11 @@ void main() {
     final api = fast(
       client: MockClient((_) async {
         calls++;
-        return http.Response(jsonEncode({'error': {'message': 'no'}}), 401);
+        return http.Response(
+            jsonEncode({
+              'error': {'message': 'no'}
+            }),
+            401);
       }),
     );
     await expectLater(
@@ -141,13 +164,17 @@ void main() {
     final api = fast(
       client: MockClient((_) async {
         calls++;
-        return http.Response(jsonEncode({'error': {'message': 'slow'}}), 429);
+        return http.Response(
+            jsonEncode({
+              'error': {'message': 'slow'}
+            }),
+            429);
       }),
     );
     await expectLater(
       api.complete(_cfg, _history),
-      throwsA(isA<LyraException>().having(
-          (e) => e.code, 'code', LyraErrorCode.openRouterRateLimit)),
+      throwsA(isA<LyraException>()
+          .having((e) => e.code, 'code', LyraErrorCode.openRouterRateLimit)),
     );
     expect(calls, 3, reason: 'initial + 2 retries, then stop');
   });
@@ -170,7 +197,11 @@ void main() {
     final api = fast(
       client: MockClient((_) async {
         calls++;
-        return http.Response(jsonEncode({'error': {'message': 'nope'}}), 400);
+        return http.Response(
+            jsonEncode({
+              'error': {'message': 'nope'}
+            }),
+            400);
       }),
     );
     await expectLater(
@@ -187,8 +218,8 @@ void main() {
     );
     await expectLater(
       api.complete(_cfg, _history),
-      throwsA(isA<LyraException>().having((e) => e.message, 'msg',
-          contains('model is unavailable'))),
+      throwsA(isA<LyraException>()
+          .having((e) => e.message, 'msg', contains('model is unavailable'))),
     );
   });
 
@@ -207,7 +238,8 @@ void main() {
     );
   });
 
-  test('transport failure -> NO_INTERNET, never mentions a Lyra server', () async {
+  test('transport failure -> NO_INTERNET, never mentions a Lyra server',
+      () async {
     final api = fast(
       client: MockClient((_) async => throw http.ClientException('refused')),
       maxRetries: 0,
@@ -285,7 +317,7 @@ void main() {
     await expectLater(
         api.complete(_cfg, _history),
         throwsA(isA<LyraException>()
-            .having((e) => e.message, 'message', 'Insufficient credits')));
+            .having((e) => e.message, 'message', creditsMessage)));
   });
 
   test('unexpected JSON shapes never escape as raw type errors', () async {
@@ -386,7 +418,11 @@ void main() {
       client: MockClient((req) async {
         final key = req.headers['Authorization'];
         if (key == 'Bearer bad') {
-          return http.Response(jsonEncode({'error': {'message': 'no'}}), 401);
+          return http.Response(
+              jsonEncode({
+                'error': {'message': 'no'}
+              }),
+              401);
         }
         return ok('recovered');
       }),

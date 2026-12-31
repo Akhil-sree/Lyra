@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import '../widgets/chalk_text.dart';
 import '../services/chat_history_store.dart';
 import '../theme.dart';
+import '../widgets/correction_card.dart';
 import 'chat_detail_screen.dart';
 
 class ChatHistoryScreen extends StatefulWidget {
   final ChatHistoryStore? store;
-  const ChatHistoryScreen({super.key, this.store});
+
+  /// Reopens a chat as a call. Without it there is no Continue button.
+  final void Function(ChatConversation chat)? onContinue;
+  const ChatHistoryScreen({super.key, this.store, this.onContinue});
 
   @override
   State<ChatHistoryScreen> createState() => _ChatHistoryScreenState();
@@ -71,25 +75,21 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
     return await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            backgroundColor: const Color(0xFF1F1F1F),
+            backgroundColor: Palette.tile,
             title: Text('Delete conversation?',
-                style: chalk(24,
-                    weight: FontWeight.w700, color: Colors.white)),
-            content: Text(
-                'Delete "${convo.title}"? This cannot be undone.',
+                style: chalk(24, weight: FontWeight.w700, color: Colors.white)),
+            content: Text('Delete "${convo.title}"? This cannot be undone.',
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: chalk(18, color: Colors.white70)),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: Text('Cancel',
-                    style: chalk(18, color: Palette.lilac)),
+                child: Text('Cancel', style: chalk(18, color: Palette.lilac)),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: Text('Delete',
-                    style: chalk(18, color: Palette.blush)),
+                child: Text('Delete', style: chalk(18, color: Palette.blush)),
               ),
             ],
           ),
@@ -108,10 +108,9 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF1F1F1F),
+          backgroundColor: Palette.tile,
           title: Text('Rename conversation',
-              style:
-                  chalk(24, weight: FontWeight.w700, color: Colors.white)),
+              style: chalk(24, weight: FontWeight.w700, color: Colors.white)),
           content: TextField(
             controller: _renameCtl,
             autofocus: true,
@@ -121,8 +120,8 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
             decoration: InputDecoration(
               filled: true,
               fillColor: Colors.white.withValues(alpha: .06),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               errorText: error,
               errorStyle: chalk(15, color: Palette.blush),
               counterStyle:
@@ -140,8 +139,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child:
-                  Text('Cancel', style: chalk(18, color: Palette.lilac)),
+              child: Text('Cancel', style: chalk(18, color: Palette.lilac)),
             ),
             TextButton(
               onPressed: () {
@@ -167,12 +165,9 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
       setState(() {
         final i = _conversations.indexWhere((c) => c.id == convo.id);
         if (i >= 0) {
-          _conversations[i] = ChatConversation(
-            id: convo.id,
+          _conversations[i] = convo.copyWith(
             title: title,
-            createdAt: convo.createdAt,
             updatedAt: DateTime.now(),
-            messages: convo.messages,
           );
           _conversations.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
         }
@@ -195,12 +190,17 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
         transitionDuration: const Duration(milliseconds: 250),
         pageBuilder: (_, animation, __) => FadeTransition(
           opacity: animation,
-          child: ChatDetailScreen(conversation: convo, store: _store),
+          child: ChatDetailScreen(
+              conversation: convo,
+              store: _store,
+              canContinue: widget.onContinue != null),
         ),
       ),
     );
     if (!mounted) return;
-    if (result == 'deleted') {
+    if (result == 'continue') {
+      widget.onContinue?.call(convo);
+    } else if (result == 'deleted') {
       setState(() => _conversations.removeWhere((c) => c.id == convo.id));
     } else if (result is ChatConversation && result.id == convo.id) {
       setState(() {
@@ -259,6 +259,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                       onChanged: (v) => setState(() => _query = v),
                       style: chalk(19, color: Colors.white),
                       decoration: InputDecoration(
+                        filled: false,
                         hintText: 'Search conversations',
                         hintStyle: chalk(19,
                             color: Colors.white.withValues(alpha: .3)),
@@ -276,8 +277,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                         setState(() => _query = '');
                       },
                       child: Icon(Icons.clear_rounded,
-                          size: 20,
-                          color: Colors.white.withValues(alpha: .4)),
+                          size: 20, color: Colors.white.withValues(alpha: .4)),
                     ),
                 ],
               ),
@@ -296,14 +296,13 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                     : _visible.isEmpty
                         ? Center(
                             child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 32),
-                              child: Text(
-                                  'No matches for "${_query.trim()}"',
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 32),
+                              child: Text('No matches for "${_query.trim()}"',
                                   textAlign: TextAlign.center,
                                   style: chalk(22,
-                                      color: Colors.white
-                                          .withValues(alpha: .35))),
+                                      color:
+                                          Colors.white.withValues(alpha: .35))),
                             ),
                           )
                         : _historyList(),
@@ -334,8 +333,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
               color: Palette.blush.withValues(alpha: .3),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(Icons.delete_rounded,
-                color: Palette.blush, size: 24),
+            child: Icon(Icons.delete_rounded, color: Palette.blush, size: 24),
           ),
           confirmDismiss: (_) => _confirmDelete(convo),
           onDismissed: (_) => _delete(convo),
@@ -343,8 +341,7 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
             onTap: () => _openDetail(convo),
             child: Container(
               margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.04),
                 borderRadius: BorderRadius.circular(14),
@@ -355,47 +352,33 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color:
-                          Palette.lilac.withValues(alpha: .15),
-                    ),
-                    child: Center(
-                      child: Text('L',
-                          style: chalk(18,
-                              weight: FontWeight.w700,
-                              color: Palette.lilac)),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(convo.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: chalk(20,
-                                weight: FontWeight.w600,
-                                color: Colors.white)),
+                                weight: FontWeight.w600, color: Colors.white)),
                         const SizedBox(height: 2),
                         Text(
                             '${convo.messages.length} messages  •  ${_formatDate(convo.updatedAt)}',
                             style: chalk(15,
-                                color: Colors.white
-                                    .withValues(alpha: .3))),
+                                color: Colors.white.withValues(alpha: .5))),
+                        if (widget.onContinue != null) ...[
+                          const SizedBox(height: 10),
+                          ChalkChip('Continue',
+                              color: Palette.teal,
+                              onTap: () => widget.onContinue!(convo)),
+                        ],
                       ],
                     ),
                   ),
                   PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert_rounded,
-                        size: 20,
-                        color: Colors.white.withValues(alpha: .4)),
-                    color: const Color(0xFF1F1F1F),
+                        size: 20, color: Colors.white.withValues(alpha: .4)),
+                    color: Palette.tile,
                     padding: EdgeInsets.zero,
                     onSelected: (v) async {
                       if (v == 'rename') {
@@ -415,14 +398,10 @@ class _ChatHistoryScreenState extends State<ChatHistoryScreen> {
                       PopupMenuItem(
                         value: 'delete',
                         child: Text('Delete',
-                            style:
-                                chalk(18, color: Palette.blush)),
+                            style: chalk(18, color: Palette.blush)),
                       ),
                     ],
                   ),
-                  Icon(Icons.chevron_right_rounded,
-                      color:
-                          Colors.white.withValues(alpha: .15)),
                 ],
               ),
             ),

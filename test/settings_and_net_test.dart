@@ -91,7 +91,8 @@ void main() {
     });
 
     test('label identifies a profile without exposing the key', () {
-      expect(const ApiConfig(apiKey: 'sk-secret').label, isNot(contains('secret')));
+      expect(const ApiConfig(apiKey: 'sk-secret').label,
+          isNot(contains('secret')));
       expect(const ApiConfig(apiKey: 'k', model: 'm').label, 'm');
     });
   });
@@ -122,13 +123,15 @@ void main() {
     });
 
     test('offline on a socket failure', () async {
-      final s = svc(MockClient((_) async => throw http.ClientException('refused')));
+      final s =
+          svc(MockClient((_) async => throw http.ClientException('refused')));
       expect(await s.probe(_cfg), NetStatus.offline);
       s.dispose();
     });
 
     test('offline on a DNS failure', () async {
-      final s = svc(MockClient((_) async => throw const SocketException('dns')));
+      final s =
+          svc(MockClient((_) async => throw const SocketException('dns')));
       expect(await s.probe(_cfg), NetStatus.offline);
       s.dispose();
     });
@@ -139,8 +142,8 @@ void main() {
         called = true;
         return http.Response('{}', 200);
       }));
-      expect(await s.probe(const ApiConfig(apiKey: '')),
-          NetStatus.notConfigured);
+      expect(
+          await s.probe(const ApiConfig(apiKey: '')), NetStatus.notConfigured);
       expect(called, isFalse);
       s.dispose();
     });

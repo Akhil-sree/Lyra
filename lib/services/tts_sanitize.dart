@@ -26,18 +26,32 @@ String sanitizeForTts(String text) {
   s = s.replaceAll(RegExp(r'\b[\w.+-]+@[\w-]+\.[\w.]+\b'), '');
   // Emoji -> spoken words for common ones, space for the rest.
   const spoken = {
-    '😊': 'smile', '😂': 'haha', '🤣': 'laughing', '❤️': 'heart',
-    '💕': 'love', '👍': 'thumbs up', '😍': 'love', '🥺': 'please',
-    '😢': 'sad', '😡': 'angry', '😅': 'hehe', '🙄': 'whatever',
-    '🤝': 'deal', '🎉': 'yay', '💯': 'hundred', '🔥': 'fire',
-    '✨': '', '🙏': 'please',
+    '😊': 'smile',
+    '😂': 'haha',
+    '🤣': 'laughing',
+    '❤️': 'heart',
+    '💕': 'love',
+    '👍': 'thumbs up',
+    '😍': 'love',
+    '🥺': 'please',
+    '😢': 'sad',
+    '😡': 'angry',
+    '😅': 'hehe',
+    '🙄': 'whatever',
+    '🤝': 'deal',
+    '🎉': 'yay',
+    '💯': 'hundred',
+    '🔥': 'fire',
+    '✨': '',
+    '🙏': 'please',
   };
   for (final e in spoken.entries) {
     s = s.replaceAll(e.key, e.value);
   }
-  s = s.replaceAll(RegExp(
-      r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]',
-      unicode: true), ' ');
+  s = s.replaceAll(
+      RegExp(r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]',
+          unicode: true),
+      ' ');
   // Collapse excessive punctuation runs.
   s = s.replaceAllMapped(
       RegExp(r'([!?.]){3,}'), (m) => '${m.group(1)}${m.group(1)}');
@@ -51,12 +65,13 @@ String sanitizeForTts(String text) {
 /// backreferences, so `$1` would be inserted literally.
 /// Keep only the listed capture groups, dropping the delimiter groups.
 String _keep(String input, RegExp re, int a, [int? b]) =>
-    input.replaceAllMapped(re, (m) => '${m.group(a) ?? ''}${b == null ? '' : m.group(b) ?? ''}');
+    input.replaceAllMapped(
+        re, (m) => '${m.group(a) ?? ''}${b == null ? '' : m.group(b) ?? ''}');
 
 /// Split text into speakable sentences. Keeps delimiters; never returns
 /// empty strings.
 List<String> splitSentences(String text) {
-  final parts = RegExp(r'[^.!?\n]+[.!?]+["\u201d)]?|\n+|[^.!?\n]+$')
+  final parts = RegExp(r'[^.!?。！？\n]+[.!?。！？]+["\u201d)」]?|\n+|[^.!?。！？\n]+$')
       .allMatches(text)
       .map((m) => m.group(0)!.trim())
       .where((s) => s.isNotEmpty)

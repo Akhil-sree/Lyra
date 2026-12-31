@@ -1,5 +1,3 @@
-import 'package:http/http.dart' as http;
-
 /// Internal failure categories shared by the AI and TTS services. Only
 /// [LyraException.message] is ever shown to the user, so keys, provider bodies
 /// and stack traces stay inside the app.
@@ -8,6 +6,7 @@ enum LyraErrorCode {
   openRouterNotConfigured,
   openRouterAuth,
   openRouterRateLimit,
+  openRouterCredits,
   openRouterTimeout,
   openRouterUnavailable,
   openRouterBadRequest,
@@ -19,6 +18,9 @@ enum LyraErrorCode {
   cancelled,
   unknown,
 }
+
+const creditsMessage =
+    'Your AI account has no credits left. Add credits, or choose a free model in Settings.';
 
 /// A provider failure reduced to (code, human message). Never carries a
 /// response body, a token or a file path.
@@ -37,24 +39,24 @@ class LyraException implements Exception {
 /// appended or spoken after the conversation state moved on.
 class CancelToken {
   bool _cancelled = false;
-  http.Client? _client;
+  void Function()? _abort;
 
   bool get isCancelled => _cancelled;
 
   void cancel() {
     _cancelled = true;
-    try {
-      _client?.close();
-    } catch (_) {}
-    _client = null;
+    _abort?.call();
+    _abort = null;
   }
 
-  void attach(http.Client c) {
-    _client = c;
-    if (_cancelled) c.close();
+  /// [abort] stops the running request, and only that one: the connection
+  /// stays usable for the next.
+  void attach(void Function() abort) {
+    _abort = abort;
+    if (_cancelled) abort();
   }
 
   void detach() {
-    _client = null;
+    _abort = null;
   }
 }

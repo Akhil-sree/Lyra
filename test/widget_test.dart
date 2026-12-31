@@ -25,8 +25,7 @@ void main() {
       ),
     );
     expect(find.byType(LyraApp), findsOneWidget);
-    // Learning hub entry lives on the home screen, reusing the chalk-link
-    // pattern — no new tab or dashboard card.
-    expect(find.text('Learn · Practice · Review'), findsOneWidget);
+    // Learning is one tap away from the home screen.
+    expect(find.text('Learning'), findsOneWidget);
   });
 }

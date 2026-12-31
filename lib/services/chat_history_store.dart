@@ -13,13 +13,35 @@ class ChatConversation {
   final DateTime updatedAt;
   final List<Map<String, String>> messages;
 
+  /// Languages, practice and lesson of the call. Empty for older chats.
+  final Map<String, String> meta;
+
+  /// Version 1 files have neither a version nor [meta]; both still load.
+  static const version = 2;
+
   ChatConversation({
     required this.id,
     required this.title,
     required this.createdAt,
     required this.updatedAt,
     required this.messages,
+    this.meta = const {},
   });
+
+  ChatConversation copyWith({
+    String? title,
+    DateTime? updatedAt,
+    List<Map<String, String>>? messages,
+    Map<String, String>? meta,
+  }) =>
+      ChatConversation(
+        id: id,
+        title: title ?? this.title,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+        messages: messages ?? this.messages,
+        meta: meta ?? this.meta,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -27,6 +49,8 @@ class ChatConversation {
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
         'messages': messages,
+        'version': version,
+        if (meta.isNotEmpty) 'meta': meta,
       };
 
   factory ChatConversation.fromJson(Map<String, dynamic> json) =>
@@ -38,6 +62,11 @@ class ChatConversation {
         messages: (json['messages'] as List)
             .map((m) => Map<String, String>.from(m))
             .toList(),
+        meta: {
+          if (json['meta'] is Map)
+            for (final e in (json['meta'] as Map).entries)
+              '${e.key}': '${e.value}',
+        },
       );
 }
 
@@ -79,16 +108,15 @@ class ChatHistoryStore {
     // Async directory walk: listSync() blocks the UI isolate, and this runs
     // while the drawer is opening.
     final files = <File>[];
-    await for (final entity
-        in Directory(dirPath).list(followLinks: false)) {
+    await for (final entity in Directory(dirPath).list(followLinks: false)) {
       if (entity is File && entity.path.endsWith('.json')) files.add(entity);
     }
     _conversations = [];
     for (final f in files) {
       try {
         final json = jsonDecode(await f.readAsString());
-        final c = ChatConversation.fromJson(
-            Map<String, dynamic>.from(json as Map));
+        final c =
+            ChatConversation.fromJson(Map<String, dynamic>.from(json as Map));
         _conversations.add(c);
       } catch (_) {
         // Malformed file (partial write from an older build / disk error):
@@ -107,23 +135,62 @@ class ChatHistoryStore {
     } catch (_) {}
   }
 
-  Future<ChatConversation> save(List<Map<String, String>> messages) async {
+  Future<ChatConversation> save(List<Map<String, String>> messages,
+      {Map<String, String> meta = const {}, String? title}) async {
     final dirPath = await _dir;
     final now = DateTime.now();
     final id = _nextId().toString();
     final convo = ChatConversation(
       id: id,
-      title: _deriveTitle(messages),
+      title: title ?? _deriveTitle(messages),
       createdAt: now,
       updatedAt: now,
       messages: messages,
+      meta: meta,
     );
-    await writeFileAtomically(
-        '$dirPath/$id.json', jsonEncode(convo.toJson()));
+    await writeFileAtomically('$dirPath/$id.json', jsonEncode(convo.toJson()));
 
     _conversations.insert(0, convo);
     await _trim(dirPath);
     return convo;
+  }
+
+  /// Reads one conversation again, or null when it is gone or unreadable.
+  Future<ChatConversation?> find(String id) async {
+    try {
+      final safe = id.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '');
+      final file = File('${await _dir}/$safe.json');
+      return ChatConversation.fromJson(
+          Map<String, dynamic>.from(jsonDecode(await file.readAsString())));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Saves changed settings of a conversation, without moving it up the list.
+  Future<ChatConversation?> updateMeta(
+      String id, Map<String, String> changes) async {
+    final old = await find(id);
+    if (old == null) return null;
+    final updated = old.copyWith(meta: {...old.meta, ...changes});
+    try {
+      await writeFileAtomically(
+          '${await _dir}/$id.json', jsonEncode(updated.toJson()));
+    } catch (_) {
+      return null;
+    }
+    final i = _conversations.indexWhere((c) => c.id == id);
+    if (i >= 0) _conversations[i] = updated;
+    return updated;
+  }
+
+  /// "Travel" is followed by "Travel (2)", then "Travel (3)".
+  static String nextTitle(String title) {
+    final m = RegExp(r'^(.*) \((\d{1,4})\)$').firstMatch(title);
+    final base = m?.group(1) ?? title;
+    final end = ' (${int.parse(m?.group(2) ?? '1') + 1})';
+    final room = maxTitleLength - end.length;
+    return '${base.length > room ? base.substring(0, room) : base}$end';
   }
 
   /// Replaces the messages of a saved conversation, keeping its id, title and
@@ -136,13 +203,7 @@ class ChatHistoryStore {
     if (!await file.exists()) return false;
     final old = ChatConversation.fromJson(
         Map<String, dynamic>.from(jsonDecode(await file.readAsString())));
-    final updated = ChatConversation(
-      id: old.id,
-      title: old.title,
-      createdAt: old.createdAt,
-      updatedAt: DateTime.now(),
-      messages: messages,
-    );
+    final updated = old.copyWith(updatedAt: DateTime.now(), messages: messages);
     await writeFileAtomically(file.path, jsonEncode(updated.toJson()));
     final i = _conversations.indexWhere((c) => c.id == id);
     if (i >= 0) {
@@ -213,13 +274,7 @@ class ChatHistoryStore {
           Map<String, dynamic>.from(jsonDecode(await file.readAsString())));
       if (convo.id != id) return false;
       final now = DateTime.now();
-      final updated = ChatConversation(
-        id: convo.id,
-        title: title,
-        createdAt: convo.createdAt,
-        updatedAt: now,
-        messages: convo.messages,
-      );
+      final updated = convo.copyWith(title: title, updatedAt: now);
       await writeFileAtomically(file.path, jsonEncode(updated.toJson()));
       final i = _conversations.indexWhere((c) => c.id == id);
       if (i >= 0) {

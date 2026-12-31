@@ -1,9 +1,10 @@
 # Lyra Backend — AI gateway (FastAPI)
 
-Flutter talks here. This service talks to OpenRouter. Flutter never does.
+> **Optional.** The Lyra app calls OpenRouter directly and does not use this
+> service. It is here for a server-side deployment with your own client.
 
 ```
-Flutter --HTTPS--> Lyra Backend --HTTPS--> OpenRouter --> LLM
+Client --HTTPS--> Lyra Backend --HTTPS--> OpenRouter --> LLM
 ```
 
 ## Quick start (local dev)
@@ -18,10 +19,6 @@ uvicorn app.main:app --reload --port 8000
 
 Health: `GET http://localhost:8000/api/v1/health`
 Docs (dev only): `http://localhost:8000/docs`
-
-Point the app at it: Settings → Lyra Backend URL →
-`http://10.0.2.2:8000` (Android emulator) or `http://<your-pc-lan-ip>:8000`
-(physical device; same Wi-Fi; firewall must allow it).
 
 ## API
 

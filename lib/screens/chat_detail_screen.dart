@@ -1,13 +1,27 @@
 import 'package:flutter/material.dart';
 import '../widgets/chalk_text.dart';
 import '../services/chat_history_store.dart';
+import '../services/chat_settings.dart';
 import '../services/grammar_correction.dart';
+import '../services/languages.dart';
+import '../services/tutor_prefs.dart';
+import '../services/tutor_reply.dart';
 import '../theme.dart';
+import '../widgets/correction_card.dart';
+import '../widgets/language_picker.dart';
+import '../widgets/lyra_dropdown.dart';
 
 class ChatDetailScreen extends StatefulWidget {
   final ChatConversation conversation;
   final ChatHistoryStore? store;
-  const ChatDetailScreen({super.key, required this.conversation, this.store});
+
+  /// Shows a Continue button, which closes the screen with 'continue'.
+  final bool canContinue;
+  const ChatDetailScreen(
+      {super.key,
+      required this.conversation,
+      this.store,
+      this.canContinue = false});
 
   @override
   State<ChatDetailScreen> createState() => _ChatDetailScreenState();
@@ -38,7 +52,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: const Color(0xFF1F1F1F),
+          backgroundColor: Palette.tile,
           title: Text('Rename conversation',
               style: chalk(24, weight: FontWeight.w700, color: Colors.white)),
           content: TextField(
@@ -50,8 +64,8 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             decoration: InputDecoration(
               filled: true,
               fillColor: Colors.white.withValues(alpha: .06),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14)),
+              border:
+                  OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               errorText: error,
               errorStyle: chalk(15, color: Palette.blush),
               counterStyle:
@@ -83,13 +97,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final ok = await _store.rename(_convo.id, title);
     if (!mounted) return;
     if (ok) {
-      final updated = ChatConversation(
-        id: _convo.id,
-        title: title,
-        createdAt: _convo.createdAt,
-        updatedAt: DateTime.now(),
-        messages: _convo.messages,
-      );
+      final updated = _convo.copyWith(title: title, updatedAt: DateTime.now());
       setState(() => _convo = updated);
       Navigator.pop(context, updated);
     } else {
@@ -106,25 +114,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     final confirmed = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            backgroundColor: const Color(0xFF1F1F1F),
+            backgroundColor: Palette.tile,
             title: Text('Delete conversation?',
-                style: chalk(24,
-                    weight: FontWeight.w700, color: Colors.white)),
-            content: Text(
-                'Delete "${_convo.title}"? This cannot be undone.',
+                style: chalk(24, weight: FontWeight.w700, color: Colors.white)),
+            content: Text('Delete "${_convo.title}"? This cannot be undone.',
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: chalk(18, color: Colors.white70)),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: Text('Cancel',
-                    style: chalk(18, color: Palette.lilac)),
+                child: Text('Cancel', style: chalk(18, color: Palette.lilac)),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child:
-                    Text('Delete', style: chalk(18, color: Palette.blush)),
+                child: Text('Delete', style: chalk(18, color: Palette.blush)),
               ),
             ],
           ),
@@ -143,11 +147,33 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
     }
   }
 
+  /// The languages, tone and corrections used when this chat is continued.
+  Future<void> _settings() async {
+    final now = await TutorPrefsStore().load();
+    if (!mounted) return;
+    final chosen = await showModalBottomSheet<TutorPrefs>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Palette.tile,
+      builder: (_) => _ChatSettings(prefs: withChatSettings(now, _convo.meta)),
+    );
+    if (chosen == null || !mounted) return;
+    final updated = await _store.updateMeta(_convo.id, chatMeta(chosen));
+    if (!mounted) return;
+    if (updated != null) {
+      setState(() => _convo = updated);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Could not save. Try again.', style: chalk(18))));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final conversation = _convo;
     return Scaffold(
-      backgroundColor: const Color(0xFF0D0D0D),
+      backgroundColor: Palette.background,
       body: SafeArea(
         child: Column(
           children: [
@@ -155,7 +181,7 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF1F1F1F),
+                color: Palette.tile,
                 border: Border(
                   bottom: BorderSide(
                       color: Colors.white.withValues(alpha: 0.06), width: 1),
@@ -191,7 +217,19 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                             style: chalk(20,
                                 weight: FontWeight.w700, color: Colors.white)),
                         Text(
-                            '${conversation.title} • ${conversation.messages.length} messages',
+                            [
+                              conversation.title,
+                              '${conversation.messages.length} messages',
+                              if (conversation.meta['conversation'] != null)
+                                languageOf(conversation.meta['conversation'])
+                                    .name,
+                              if (conversation.meta['lesson'] != null)
+                                'Lesson: ${conversation.meta['lesson']}',
+                              if (conversation.meta['continues'] != null)
+                                'Continued chat',
+                              if (conversation.meta['activity'] != null)
+                                conversation.meta['activity']!,
+                            ].join(' • '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: chalk(14,
@@ -201,18 +239,24 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   ),
                   PopupMenuButton<String>(
                     icon: Icon(Icons.more_vert_rounded,
-                        size: 22,
-                        color: Colors.white.withValues(alpha: .4)),
-                    color: const Color(0xFF1F1F1F),
+                        size: 22, color: Colors.white.withValues(alpha: .4)),
+                    color: Palette.tile,
                     padding: EdgeInsets.zero,
                     onSelected: (v) async {
-                      if (v == 'rename') {
+                      if (v == 'settings') {
+                        await _settings();
+                      } else if (v == 'rename') {
                         await _rename();
                       } else if (v == 'delete') {
                         await _delete();
                       }
                     },
                     itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'settings',
+                        child: Text('Chat settings',
+                            style: chalk(18, color: Colors.white)),
+                      ),
                       PopupMenuItem(
                         value: 'rename',
                         child: Text('Rename',
@@ -239,20 +283,12 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                   final msg = conversation.messages[i];
                   final isUser = msg['role'] == 'user';
                   final content = msg['content'] ?? '';
-                  // Tutor corrections arrive as a suffix in the reply text.
-                  // Surface the correction as its own line so learners can
-                  // scan what to fix without re-reading every bubble.
-                  final correction =
-                      isUser ? null : parseCorrectionSuffix(content);
-                  final body = correction == null
-                      ? content
-                      : content
-                          .replaceFirst(
-                              RegExp(
-                                  r"\(By the way\s*[—–-]\s*we say\s*'.*?',\s*not\s*'.*?'\.?\)",
-                                  caseSensitive: false),
-                              '')
-                          .trim();
+                  // Corrections get their own card, so learners can scan what
+                  // to fix without re-reading every bubble. Older chats kept
+                  // them as a suffix in the reply text.
+                  final correction = isUser ? null : correctionOf(msg);
+                  final body =
+                      isUser ? content : stripCorrectionSuffix(content);
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -301,17 +337,21 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                                     style: chalk(19,
                                         color: Colors.white
                                             .withValues(alpha: .9))),
+                                if (!isUser && englishOf(msg).isNotEmpty)
+                                  EnglishMeaning(englishOf(msg)),
                                 if (correction != null) ...[
-                                  const SizedBox(height: 6),
-                                  Text(
-                                      "✔ ${correction.corrected} (${correction.category})",
-                                      style: chalk(17,
-                                          color: Palette.teal)),
-                                  Text(correction.explanation,
-                                      style: chalk(16,
-                                          color: Colors.white.withValues(
-                                              alpha: .55))),
+                                  const SizedBox(height: 8),
+                                  CorrectionCard(correction,
+                                      showOriginal: true,
+                                      language:
+                                          conversation.meta['target'] ?? 'en'),
                                 ],
+                                if (!isUser)
+                                  for (final v in vocabOf(msg))
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: VocabCard(v),
+                                    ),
                               ],
                             ),
                           ),
@@ -339,8 +379,103 @@ class _ChatDetailScreenState extends State<ChatDetailScreen> {
                 },
               ),
             ),
+            if (widget.canContinue)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, 'continue'),
+                    icon: const Icon(Icons.call_rounded),
+                    label: Text('Continue',
+                        style: chalk(20,
+                            weight: FontWeight.w500, color: Colors.black)),
+                  ),
+                ),
+              ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ChatSettings extends StatefulWidget {
+  final TutorPrefs prefs;
+  const _ChatSettings({required this.prefs});
+
+  @override
+  State<_ChatSettings> createState() => _ChatSettingsState();
+}
+
+class _ChatSettingsState extends State<_ChatSettings> {
+  late TutorPrefs _p = widget.prefs;
+
+  void _languages(LanguagePrefs l) =>
+      setState(() => _p = _p.copyWith(languages: l));
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _p.languages;
+    Widget named(String title, Widget field) => Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: chalk(17, color: Colors.white70)),
+              const SizedBox(height: 4),
+              field,
+            ],
+          ),
+        );
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Chat settings', style: chalk(26, weight: FontWeight.w500)),
+          Text('Used only when you continue this chat.',
+              style: chalk(17, color: Colors.white60)),
+          named(
+              'Lyra talks with me in',
+              LanguagePicker(
+                  value: l.conversation,
+                  onChanged: (v) => _languages(l.copyWith(conversation: v)))),
+          named(
+              'I am learning',
+              LanguagePicker(
+                  value: l.target,
+                  onChanged: (v) => _languages(l.copyWith(target: v)))),
+          named(
+              'Explain things in',
+              LanguagePicker(
+                  value: l.explanation,
+                  onChanged: (v) =>
+                      _languages(l.copyWith(explanation: v, correction: v)))),
+          named(
+              'Tone',
+              LyraDropdown<String>(
+                  value: _p.tone,
+                  items: TutorPrefs.tones,
+                  label: (v) => '${v[0].toUpperCase()}${v.substring(1)}',
+                  onChanged: (v) => setState(() => _p = _p.copyWith(tone: v)))),
+          named(
+              'Show corrections',
+              LyraDropdown<CorrectionMode>(
+                  value: _p.corrections,
+                  items: CorrectionMode.values,
+                  label: (m) => m.label,
+                  onChanged: (m) =>
+                      setState(() => _p = _p.copyWith(corrections: m)))),
+          const SizedBox(height: 20),
+          Wrap(spacing: 10, children: [
+            ChalkChip('Save',
+                color: Palette.teal, onTap: () => Navigator.pop(context, _p)),
+            ChalkChip('Cancel', onTap: () => Navigator.pop(context)),
+          ]),
+        ],
       ),
     );
   }

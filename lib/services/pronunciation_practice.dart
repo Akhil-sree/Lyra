@@ -30,8 +30,10 @@ const List<PronunciationTarget> contrastDrills = [
   PronunciationTarget('vine / wine', kind: 'contrast', hint: '/v/ vs /w/'),
   PronunciationTarget('ship / sheep', kind: 'contrast', hint: '/ɪ/ vs /iː/'),
   PronunciationTarget('full / fool', kind: 'contrast', hint: '/ʊ/ vs /uː/'),
-  PronunciationTarget('photograph / photography', kind: 'stress', hint: 'word stress shifts'),
-  PronunciationTarget('I didn\'t say you stole the money', kind: 'rhythm', hint: 'sentence stress changes meaning'),
+  PronunciationTarget('photograph / photography',
+      kind: 'stress', hint: 'word stress shifts'),
+  PronunciationTarget('I didn\'t say you stole the money',
+      kind: 'rhythm', hint: 'sentence stress changes meaning'),
 ];
 
 class PronunciationAttempt {
@@ -82,8 +84,7 @@ int _lev(String a, String b) {
   for (var i = 1; i <= m; i++) {
     var cur = <int>[i];
     for (var j = 1; j <= n; j++) {
-      cur.add(min(
-          min(prev[j] + 1, cur[j - 1] + 1),
+      cur.add(min(min(prev[j] + 1, cur[j - 1] + 1),
           prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)));
     }
     prev = cur;
@@ -93,7 +94,9 @@ int _lev(String a, String b) {
 
 String feedbackFor(double score) {
   if (score >= 85) return 'Clear match. Try a harder contrast next.';
-  if (score >= 60) return 'Close — listen again and repeat the stressed sounds.';
+  if (score >= 60) {
+    return 'Close — listen again and repeat the stressed sounds.';
+  }
   return 'Quite different — play the model once more, then repeat slowly.';
 }
 

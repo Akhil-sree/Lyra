@@ -11,6 +11,8 @@ import 'package:lyra/services/tts_service.dart';
 const _cfg = ApiConfig(apiKey: 'sk-user', fishKey: 'fk');
 
 class FakeStt implements SpeechPort {
+  @override
+  String? lastError;
   bool permitted = true;
 
   /// When set, initialize() waits on it, like a permission dialog.
@@ -61,13 +63,22 @@ class FakeAi implements AiService {
   final List<List<Map<String, String>>> seen = [];
   CancelToken? lastCancel;
 
+  /// Sentences sent for a separate check, and the answer to it.
+  final List<String> checks = [];
+  String checkReply = '';
+
   @override
   Future<String> complete(
     ApiConfig config,
     List<Map<String, String>> messages, {
     List<ApiConfig>? fallbacks,
     CancelToken? cancel,
+    AiContext? context,
   }) async {
+    if (context != null && context.onText == null) {
+      checks.add(messages.single['content']!);
+      return checkReply;
+    }
     calls++;
     lastCancel = cancel;
     seen.add(List.of(messages));
@@ -96,8 +107,15 @@ class FakeTts implements TtsService {
   Future<TtsOutcome> speak(String text, ApiConfig config) async {
     if (delay > Duration.zero) await Future.delayed(delay);
     spoken.add(text);
+    if (outcome == TtsOutcome.spoken) onStart?.call();
     return outcome;
   }
+
+  @override
+  void Function()? onStart;
+  final List<String> preloaded = [];
+  @override
+  void preload(String text, ApiConfig config) => preloaded.add(text);
 
   @override
   Future<void> stop() async => stops++;
@@ -504,7 +522,8 @@ void main() {
       await r.engine.start();
       r.stt.emit('hello', finalResult: true);
       await pumpEventQueue();
-      expect(r.engine.error, 'Fish voice unavailable. Using phone voice instead.');
+      expect(
+          r.engine.error, 'Fish voice unavailable. Using phone voice instead.');
       await Future.delayed(const Duration(milliseconds: 200));
       expect(r.android.spoken, ['Nice to meet you.']);
       expect(r.engine.history, hasLength(2),

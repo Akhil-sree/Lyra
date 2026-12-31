@@ -1,5 +1,6 @@
-import 'grammar_correction.dart';
+import 'fluency_analytics.dart';
 import 'learning_profile.dart';
+import 'tutor_reply.dart';
 import 'vocabulary_store.dart';
 
 /// Reusable practice content: roleplay scenarios, interview coach, story
@@ -43,7 +44,11 @@ const List<RoleplayScenario> roleplayScenarios = [
     difficulty: 'normal',
     aiRole: 'Friendly hiring manager for a junior role.',
     context: 'A first-round interview for a role the learner wants.',
-    boundaries: ['Stay in the interview', 'No disallowed content', 'End after 6-8 exchanges'],
+    boundaries: [
+      'Stay in the interview',
+      'No disallowed content',
+      'End after 6-8 exchanges'
+    ],
     criteria: ['clarity', 'structure', 'grammar', 'vocabulary'],
     completion: 'After 6-8 exchanges or when the learner says they are done.',
     feedbackTemplate: 'Clarity: ..\nGrammar: ..\nVocabulary: ..\nNext step: ..',
@@ -51,7 +56,8 @@ const List<RoleplayScenario> roleplayScenarios = [
   RoleplayScenario(
     id: 'hr-round',
     title: 'HR round',
-    objective: 'Talk about strengths, weakness, and salary expectations politely.',
+    objective:
+        'Talk about strengths, weakness, and salary expectations politely.',
     difficulty: 'normal',
     aiRole: 'HR interviewer.',
     context: 'Final HR discussion after technical rounds.',
@@ -94,7 +100,8 @@ const List<RoleplayScenario> roleplayScenarios = [
     boundaries: ['Stay on work topics'],
     criteria: ['conciseness', 'clarity', 'professional English'],
     completion: 'After each topic is covered once.',
-    feedbackTemplate: 'Conciseness: ..\nProfessional phrasing: ..\nNext step: ..',
+    feedbackTemplate:
+        'Conciseness: ..\nProfessional phrasing: ..\nNext step: ..',
   ),
   RoleplayScenario(
     id: 'travel',
@@ -139,10 +146,19 @@ const List<RoleplayScenario> roleplayScenarios = [
     difficulty: 'hard',
     aiRole: 'IELTS examiner.',
     context: 'Three-part practice: intro, cue card, discussion.',
-    boundaries: ['One question at a time', 'Practice estimate only — never a real band score'],
-    criteria: ['fluency', 'lexical range', 'grammar range', 'pronunciation effort'],
+    boundaries: [
+      'One question at a time',
+      'Practice estimate only — never a real band score'
+    ],
+    criteria: [
+      'fluency',
+      'lexical range',
+      'grammar range',
+      'pronunciation effort'
+    ],
     completion: 'After all three parts.',
-    feedbackTemplate: 'Fluency: ..\nVocabulary: ..\nGrammar: ..\nPractice estimate (not a band score): ..',
+    feedbackTemplate:
+        'Fluency: ..\nVocabulary: ..\nGrammar: ..\nPractice estimate (not a band score): ..',
   ),
   RoleplayScenario(
     id: 'workplace-chat',
@@ -157,6 +173,42 @@ const List<RoleplayScenario> roleplayScenarios = [
     feedbackTemplate: 'Tone: ..\nNext step: ..',
   ),
 ];
+
+/// Kinds of everyday language Lyra can teach as a voice practice.
+const wordLabKinds = <({String title, String detail})>[
+  (title: 'Gen Z slang', detail: 'current youth slang'),
+  (
+    title: 'Internet expressions',
+    detail: 'words and abbreviations used online'
+  ),
+  (title: 'Idioms', detail: 'common idioms'),
+  (title: 'Phrasal verbs', detail: 'phrasal verbs or fixed verb phrases'),
+  (title: 'Everyday phrases', detail: 'phrases for shops, travel and friends'),
+  (title: 'Professional words', detail: 'workplace vocabulary'),
+  (title: 'Interview words', detail: 'vocabulary for job interviews'),
+  (
+    title: 'Formal and informal',
+    detail: 'pairs that say the same thing formally and informally'
+  ),
+];
+
+String wordLabPrompt(String title, String language, LearnerProfile p) {
+  final kind = wordLabKinds.firstWhere((k) => k.title == title);
+  return 'Teach me ${kind.detail} in $language, one expression at a time, at '
+      'level ${cefrLabel(p.estimatedLevel)}. For each one, say what it means, give one '
+      'natural example, describe its tone, and say when it fits and when to avoid '
+      'it. Then ask me to use it in a sentence and wait. React to my sentence '
+      'before the next expression. Add each expression to the vocab notes. '
+      'Say so if a slang term is dated or could offend.';
+}
+
+/// Turns today's mission into a guided voice session.
+String missionPrompt(List<MissionStep> steps) =>
+    'Guide me through this practice session, one step at a time. Finish a step '
+    'before starting the next, and keep it conversational:\n'
+    '${[
+      for (final (i, s) in steps.indexed) '${i + 1}. ${s.title}: ${s.detail}'
+    ].join('\n')}';
 
 String scenarioPrompt(RoleplayScenario s, LearnerProfile p, String extra) {
   final x = extra.trim().isEmpty ? '' : '\nLearner context: ${extra.trim()}';
@@ -181,7 +233,8 @@ String interviewPrompt({
       ? ''
       : '\nJob description (validate, max 2000 chars): ${clip(jobDescription, 2000)}';
   final tp = topic.trim().isEmpty ? '' : '\nTopic: ${clip(topic, 500)}';
-  final nt = notes.trim().isEmpty ? '' : '\nLearner notes: ${clip(notes, 1000)}';
+  final nt =
+      notes.trim().isEmpty ? '' : '\nLearner notes: ${clip(notes, 1000)}';
   return 'Adaptive mock interview for role "${clip(role, 200)}". '
       'Ask one relevant question at a time, follow up on the actual answer, '
       'then analyse clarity, conciseness and structure and suggest more '
@@ -197,7 +250,10 @@ class StoryNode {
   final List<String> choices; // learner picks or speaks freely
   final Map<String, String> next; // choice index -> node id
   const StoryNode(
-      {required this.id, required this.scene, this.choices = const [], this.next = const {}});
+      {required this.id,
+      required this.scene,
+      this.choices = const [],
+      this.next = const {}});
 }
 
 class Story {
@@ -223,15 +279,25 @@ const List<Story> stories = [
     nodes: {
       'gate': StoryNode(
           id: 'gate',
-          scene: 'Your flight is delayed and the gate changed. Ask the desk what to do.',
+          scene:
+              'Your flight is delayed and the gate changed. Ask the desk what to do.',
           choices: ['Ask about the new gate', 'Ask for a meal voucher'],
           next: {'0': 'desk', '1': 'desk'}),
       'desk': StoryNode(
           id: 'desk',
-          scene: 'The agent offers a later flight or a hotel. Choose and confirm details.',
-          choices: ['Take the later flight', 'Take the hotel and morning flight'],
-          next: {'0': 'end', '1': 'end'}),
-      'end': StoryNode(id: 'end', scene: 'You confirmed your plan. Summarise it in two sentences.'),
+          scene:
+              'The agent offers a later flight or a hotel. Choose and confirm details.',
+          choices: [
+            'Take the later flight',
+            'Take the hotel and morning flight'
+          ],
+          next: {
+            '0': 'end',
+            '1': 'end'
+          }),
+      'end': StoryNode(
+          id: 'end',
+          scene: 'You confirmed your plan. Summarise it in two sentences.'),
     },
   ),
   Story(
@@ -242,15 +308,19 @@ const List<Story> stories = [
     nodes: {
       'stall': StoryNode(
           id: 'stall',
-          scene: 'You want to volunteer at the fest stall. Introduce yourself and ask how to help.',
+          scene:
+              'You want to volunteer at the fest stall. Introduce yourself and ask how to help.',
           choices: ['Offer decorations', 'Offer hosting'],
           next: {'0': 'team', '1': 'team'}),
       'team': StoryNode(
           id: 'team',
-          scene: 'The lead asks when you are free. Propose two slots and confirm one.',
+          scene:
+              'The lead asks when you are free. Propose two slots and confirm one.',
           choices: ['Mornings', 'Evenings'],
           next: {'0': 'end', '1': 'end'}),
-      'end': StoryNode(id: 'end', scene: 'Confirm your task and thank the team in one line.'),
+      'end': StoryNode(
+          id: 'end',
+          scene: 'Confirm your task and thank the team in one line.'),
     },
   ),
   Story(
@@ -261,7 +331,8 @@ const List<Story> stories = [
     nodes: {
       'brief': StoryNode(
           id: 'brief',
-          scene: 'Your manager gave a vague task. Ask two clarifying questions.',
+          scene:
+              'Your manager gave a vague task. Ask two clarifying questions.',
           choices: ['Ask about the deadline', 'Ask about the format'],
           next: {'0': 'work', '1': 'work'}),
       'work': StoryNode(
@@ -269,7 +340,8 @@ const List<Story> stories = [
           scene: 'You finished a draft. Give a 30-second status update.',
           choices: ['Report done', 'Report blocked'],
           next: {'0': 'end', '1': 'end'}),
-      'end': StoryNode(id: 'end', scene: 'Agree the next step in one sentence.'),
+      'end':
+          StoryNode(id: 'end', scene: 'Agree the next step in one sentence.'),
     },
   ),
 ];
@@ -278,7 +350,8 @@ class StoryState {
   final String storyId;
   final String nodeId;
   final int steps;
-  const StoryState({required this.storyId, required this.nodeId, this.steps = 0});
+  const StoryState(
+      {required this.storyId, required this.nodeId, this.steps = 0});
 
   Story get story => stories.firstWhere((s) => s.id == storyId);
   StoryNode get node => story.nodes[nodeId]!;
@@ -321,20 +394,26 @@ List<MissionStep> dailyMission({
   steps.add(const MissionStep('warmup', 'Speaking warm-up',
       'Talk for 1 minute: what did you do yesterday?', 1));
   final objective = LearningPlanner.nextObjective(profile);
-  steps.add(MissionStep('lesson', 'Targeted lesson',
-      'Practice: $objective at ${profile.difficulty} level.', minutes <= 5 ? 1 : 3));
   steps.add(MissionStep(
-      'chat', 'Natural conversation', 'Free talk for ${minutes <= 5 ? 1 : 3} minute(s).', minutes <= 5 ? 1 : 3));
-  steps.add(const MissionStep(
-      'feedback', 'Feedback summary', 'Lyra summarises 2 strengths and 1 next step.', 1));
+      'lesson',
+      'Targeted lesson',
+      'Practice: $objective at ${profile.difficulty} level.',
+      minutes <= 5 ? 1 : 3));
+  steps.add(MissionStep(
+      'chat',
+      'Natural conversation',
+      'Free talk for ${minutes <= 5 ? 1 : 3} minute(s).',
+      minutes <= 5 ? 1 : 3));
+  steps.add(const MissionStep('feedback', 'Feedback summary',
+      'Lyra summarises 2 strengths and 1 next step.', 1));
   void trimTo(int budget) {
     var total = steps.fold(0, (a, s) => a + s.minutes);
     while (total > budget && steps.length > 3) {
       var removed = false;
       for (var i = steps.length - 2; i >= 0; i--) {
         if (steps[i].kind == 'chat' && steps[i].minutes > 1) {
-          steps[i] = MissionStep(steps[i].kind, steps[i].title,
-              steps[i].detail, steps[i].minutes - 1);
+          steps[i] = MissionStep(steps[i].kind, steps[i].title, steps[i].detail,
+              steps[i].minutes - 1);
           total -= 1;
           removed = true;
           break;
@@ -343,6 +422,7 @@ List<MissionStep> dailyMission({
       if (!removed) break;
     }
   }
+
   trimTo(minutes);
   return steps;
 }
@@ -355,33 +435,49 @@ class OfflineLesson {
   final String body;
   final List<String> drills;
   const OfflineLesson(
-      {required this.id, required this.title, required this.body, this.drills = const []});
+      {required this.id,
+      required this.title,
+      required this.body,
+      this.drills = const []});
 }
 
 const List<OfflineLesson> offlineBundle = [
   OfflineLesson(
     id: 'present-simple',
     title: 'Present simple in 3 minutes',
-    body: 'I/you/we/they + base verb. He/she/it + verb-s. Example: She works in Pune.',
-    drills: ['Say three true sentences with "usually".', 'Fix: "He go to college."'],
+    body:
+        'I/you/we/they + base verb. He/she/it + verb-s. Example: She works in Pune.',
+    drills: [
+      'Say three true sentences with "usually".',
+      'Fix: "He go to college."'
+    ],
   ),
   OfflineLesson(
     id: 'past-didnt',
     title: "Didn't + base verb",
     body: "After didn't, use the base verb: I didn't go, not I didn't went.",
-    drills: ['Say: "I didn\'t watch TV yesterday."', 'Fix: "They didn\'t played."'],
+    drills: [
+      'Say: "I didn\'t watch TV yesterday."',
+      'Fix: "They didn\'t played."'
+    ],
   ),
   OfflineLesson(
     id: 'interested-in',
     title: 'Interested in + -ing',
     body: 'Say "interested in learning", not "interested to learn".',
-    drills: ['Say what you are interested in learning.', 'Use "keen to" in one sentence.'],
+    drills: [
+      'Say what you are interested in learning.',
+      'Use "keen to" in one sentence.'
+    ],
   ),
   OfflineLesson(
     id: 'interview-intro',
     title: '30-second self-introduction',
     body: 'Name, study/work, one strength, one goal. Keep it under 30 seconds.',
-    drills: ['Record yourself once, then repeat slower.', 'Replace one casual word with a professional one.'],
+    drills: [
+      'Record yourself once, then repeat slower.',
+      'Replace one casual word with a professional one.'
+    ],
   ),
 ];
 
@@ -393,52 +489,58 @@ OfflineLesson? offlineLessonById(String id) {
 }
 
 /// Coordinator: fold one finished conversation into durable learning state.
-/// Deterministic and bounded — parses correction suffixes, counts one error
-/// per assistant correction, extracts at most 3 vocab candidates, updates the
-/// streak. Returns the updated profile; vocab inserts happen via [onVocab].
+/// Deterministic and bounded — counts one error per correction, measures how
+/// much was said, and passes on only the words Lyra actually taught (never
+/// random words from a reply). Returns the updated profile; vocab inserts
+/// happen via [onVocab].
 LearnerProfile observeConversation(
   LearnerProfile profile,
   List<Map<String, String>> messages, {
   required String today,
   void Function(VocabEntry)? onVocab,
+  bool judgeLevel = false,
+  String language = 'en',
+  bool keepFacts = true,
 }) {
   var p = LearningPlanner.recordPracticeDay(profile, today);
   var corrections = 0;
   for (final m in messages) {
     if (m['role'] != 'assistant') continue;
-    final c = parseCorrectionSuffix(m['content'] ?? '');
-    if (c != null) {
-      p = LearningPlanner.recordError(p, c.category);
+    final c = correctionOf(m);
+    // Better ways to say a correct sentence are not mistakes.
+    if (c != null && changesWording(c)) {
       corrections++;
-      if (corrections >= 5) break; // bound per conversation
+      // Bounded per conversation, so one long call cannot swamp the profile.
+      if (corrections <= 5) p = LearningPlanner.recordError(p, c.category);
     }
   }
+  final said = [
+    for (final m in messages)
+      if (m['role'] == 'user') m['content'] ?? ''
+  ];
+  p = LearningPlanner.recordSpeech(
+      p,
+      PracticeSample(today,
+          turns: said.length,
+          words: said.fold(0, (n, t) => n + countWords(t)),
+          errors: corrections),
+      judgeLevel: judgeLevel);
+  if (keepFacts) {
+    p = p.copyWith(facts: mergeFacts(p.facts, messages.expand(factsOf)));
+  }
   if (onVocab != null) {
-    final existing = <String>{};
-    var added = 0;
-    for (final m in messages) {
-      if (m['role'] != 'assistant' || added >= 3) break;
-      for (final w in _candidates(m['content'] ?? '')) {
-        if (added >= 3) break;
-        if (!isWorthSaving(w, existing)) continue;
-        existing.add(normalizeTerm(w));
-        onVocab(VocabEntry(
-            term: normalizeTerm(w),
-            display: w.trim(),
-            context: 'From conversation'));
-        added++;
-      }
+    for (final v in messages.expand(vocabOf).take(10)) {
+      onVocab(VocabEntry(
+          term: normalizeTerm(v.term),
+          display: v.term,
+          meaning: v.meaning,
+          example: v.example,
+          pronunciation: v.pronunciation,
+          tone: v.tone,
+          usage: v.usage,
+          language: language,
+          context: 'From conversation'));
     }
   }
   return LearningPlanner.maybePromote(p);
-}
-
-final _wordRe = RegExp(r"[A-Za-z][A-Za-z\-']{3,}");
-
-Iterable<String> _candidates(String text) sync* {
-  final seen = <String>{};
-  for (final m in _wordRe.allMatches(text.toLowerCase())) {
-    final w = m.group(0)!;
-    if (seen.add(w)) yield w;
-  }
 }

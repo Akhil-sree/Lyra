@@ -33,18 +33,25 @@ void main() {
 
     test('classifies common slips', () {
       expect(classifyError("I didn't went", "I didn't go"), 'past-tense');
-      expect(classifyError('interested to learn AI', 'interested in learning AI'),
+      expect(
+          classifyError('interested to learn AI', 'interested in learning AI'),
           'preposition');
     });
 
     test('feedback style gates interruptions', () {
       const c = Correction(
-          original: 'a', corrected: 'b', category: 'past-tense', explanation: 'e');
+          original: 'a',
+          corrected: 'b',
+          category: 'past-tense',
+          explanation: 'e');
       expect(shouldSurface(c, FeedbackStyle.gentle, 3), isTrue);
       expect(shouldSurface(c, FeedbackStyle.gentle, 1), isFalse);
       expect(shouldSurface(c, FeedbackStyle.balanced, 1), isTrue);
       const minor = Correction(
-          original: 'a', corrected: 'b', category: 'word-choice', explanation: 'e');
+          original: 'a',
+          corrected: 'b',
+          category: 'word-choice',
+          explanation: 'e');
       expect(shouldSurface(minor, FeedbackStyle.gentle, 5), isFalse);
       expect(shouldSurface(minor, FeedbackStyle.detailed, 0), isTrue);
     });
@@ -166,10 +173,12 @@ void main() {
       final dir = await Directory.systemTemp.createTemp('lyra_vocab');
       final store = VocabularyStore(root: dir);
       expect(
-          await store.add(const VocabEntry(term: 'accommodate', display: 'accommodate')),
+          await store.add(
+              const VocabEntry(term: 'accommodate', display: 'accommodate')),
           isTrue);
       expect(
-          await store.add(const VocabEntry(term: 'Accommodate', display: 'Accommodate')),
+          await store.add(
+              const VocabEntry(term: 'Accommodate', display: 'Accommodate')),
           isFalse);
       await store.remove('ACCOMMODATE');
       expect(await store.load(), isEmpty);
@@ -177,13 +186,13 @@ void main() {
   });
 
   group('Fluency analytics', () {
-    test('stats count words and parsed corrections, rate null without time', () {
+    test('stats count words and parsed corrections, rate null without time',
+        () {
       final s = statsForConversation([
         {'role': 'user', 'content': 'I went to college yesterday'},
         {
           'role': 'assistant',
-          'content':
-              "Nice! (By the way — we say 'I went', not 'I goed.')"
+          'content': "Nice! (By the way — we say 'I went', not 'I goed.')"
         },
       ]);
       expect(s.userWords, 5);
@@ -193,11 +202,9 @@ void main() {
     });
 
     test('speech rate uses speaking time only', () {
-      final s = statsForConversation(
-          [
-            {'role': 'user', 'content': 'one two three four five six'}
-          ],
-          speakingSeconds: 30);
+      final s = statsForConversation([
+        {'role': 'user', 'content': 'one two three four five six'}
+      ], speakingSeconds: 30);
       expect(s.speechRateWpm, closeTo(12, 0.01));
     });
 
@@ -250,12 +257,14 @@ void main() {
       expect(capabilityLabel(PronunciationMode.limited, false),
           contains('Limited'));
       expect(feedbackFor(90), contains('harder'));
-      expect(difficultSounds([
-        const PronunciationAttempt(
-            expected: 'vine', heard: 'wine', matchScore: 40, date: 'd'),
-        const PronunciationAttempt(
-            expected: 'ship', heard: 'ship', matchScore: 100, date: 'd'),
-      ]), ['vine']);
+      expect(
+          difficultSounds([
+            const PronunciationAttempt(
+                expected: 'vine', heard: 'wine', matchScore: 40, date: 'd'),
+            const PronunciationAttempt(
+                expected: 'ship', heard: 'ship', matchScore: 100, date: 'd'),
+          ]),
+          ['vine']);
     });
   });
 
@@ -279,7 +288,8 @@ void main() {
 
     test('interview prompt caps imported content', () {
       final jd = 'x' * 5000;
-      final p = interviewPrompt(role: 'dev', jobDescription: jd, profile: const LearnerProfile());
+      final p = interviewPrompt(
+          role: 'dev', jobDescription: jd, profile: const LearnerProfile());
       expect(p.length, lessThan(5000 + 800));
       expect(p, contains('follow up'));
     });
@@ -296,8 +306,8 @@ void main() {
     test('missions fit 5/10/15-minute budgets', () {
       for (final mins in [5, 10, 15]) {
         const p = LearnerProfile(dailyGoalMinutes: 10);
-        final steps = dailyMission(
-            profile: p.copyWith(dailyGoalMinutes: mins), due: []);
+        final steps =
+            dailyMission(profile: p.copyWith(dailyGoalMinutes: mins), due: []);
         final total = steps.fold(0, (a, s) => a + s.minutes);
         expect(total, lessThanOrEqualTo(mins));
         expect(steps.map((s) => s.kind), contains('feedback'));
@@ -314,7 +324,8 @@ void main() {
         {'role': 'user', 'content': "I didn't went"},
         {
           'role': 'assistant',
-          'content': "Got it! (By the way — we say 'I didn't go', not 'I didn't went.')"
+          'content':
+              "Got it! (By the way — we say 'I didn't go', not 'I didn't went.')"
         },
       ];
       final pending = <VocabEntry>[];
@@ -356,10 +367,7 @@ void main() {
       r.stt.emit('use simpler words please', finalResult: true);
       await pumpEventQueue();
       expect(r.ai.calls, 1);
-      expect(
-          r.engine.history
-              .where((m) => m['role'] == 'user')
-              .last['content'],
+      expect(r.engine.history.where((m) => m['role'] == 'user').last['content'],
           'use simpler words please');
       expect(r.ai.seen.single.last['content'], contains('simple'));
     });
@@ -376,16 +384,20 @@ void main() {
 }
 
 class _FakeStt implements SpeechPort {
+  @override
+  String? lastError;
   void Function(String, bool)? onResult;
   @override
   bool get isListening => false;
 
   @override
-  Future<bool> initialize({void Function()? onError, void Function()? onDone}) async => true;
+  Future<bool> initialize(
+          {void Function()? onError, void Function()? onDone}) async =>
+      true;
   @override
   Future<void> listen(
-          {required String locale,
-          required void Function(String words, bool isFinal) onResult}) async {
+      {required String locale,
+      required void Function(String words, bool isFinal) onResult}) async {
     this.onResult = onResult;
   }
 
@@ -400,7 +412,10 @@ class _FakeAi implements AiService {
   final List<List<Map<String, String>>> seen = [];
   @override
   Future<String> complete(ApiConfig config, List<Map<String, String>> messages,
-      {List<ApiConfig>? fallbacks, CancelToken? cancel}) async {
+      {List<ApiConfig>? fallbacks,
+      CancelToken? cancel,
+      AiContext? context}) async {
+    if (context != null && context.onText == null) return ''; // a check
     calls++;
     seen.add(List.of(messages));
     return 'Sure thing.';
@@ -413,6 +428,10 @@ class _FakeTts implements TtsService {
   final List<String> spoken = [];
   @override
   String get label => 'fake';
+  @override
+  void Function()? onStart;
+  @override
+  void preload(String text, ApiConfig config) {}
   @override
   Future<bool> prepare(ApiConfig config) async => prepareOk;
   @override

@@ -1,0 +1,6 @@
+# Copy to key.properties (ignored by git) and fill in your own values.
+# storeFile is relative to the android/ folder.
+storeFile=lyra-release.jks
+storePassword=
+keyAlias=lyra
+keyPassword=

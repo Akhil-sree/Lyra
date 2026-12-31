@@ -10,6 +10,10 @@ class FakeFlutterTts extends Fake implements FlutterTts {
   bool stuck = false;
   dynamic result = 1;
   int stops = 0;
+  void Function()? started;
+
+  @override
+  void setStartHandler(void Function() callback) => started = callback;
 
   Future<dynamic> _reply([dynamic value = 1]) =>
       stuck ? Completer<dynamic>().future : Future.value(value);
@@ -67,8 +71,7 @@ void main() {
   });
 
   test('Android 11+ is told the app uses the voice engine', () {
-    expect(
-        File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    expect(File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
         contains('android.intent.action.TTS_SERVICE'));
   });
 }

@@ -15,6 +15,9 @@ class Correction {
   final String explanation;
   final String? naturalAlternative;
   final String? advancedAlternative;
+
+  /// The same message as a confident professional would say it.
+  final String? professionalAlternative;
   final bool interrupt;
   final double confidence; // 0..1, rule-based heuristic
 
@@ -25,6 +28,7 @@ class Correction {
     required this.explanation,
     this.naturalAlternative,
     this.advancedAlternative,
+    this.professionalAlternative,
     this.interrupt = false,
     this.confidence = 0.5,
   });
@@ -36,18 +40,40 @@ class Correction {
         'explanation': explanation,
         'naturalAlternative': naturalAlternative,
         'advancedAlternative': advancedAlternative,
+        if (professionalAlternative != null)
+          'professionalAlternative': professionalAlternative,
         'interrupt': interrupt,
         'confidence': confidence,
       };
+
+  factory Correction.fromJson(Map j) {
+    String? text(String key) => j[key] is String ? j[key] as String : null;
+    return Correction(
+      original: text('original') ?? '',
+      corrected: text('corrected') ?? '',
+      category: text('category') ?? 'grammar',
+      explanation: text('explanation') ?? '',
+      naturalAlternative: text('naturalAlternative'),
+      advancedAlternative: text('advancedAlternative'),
+      professionalAlternative: text('professionalAlternative'),
+      interrupt: j['interrupt'] == true,
+      confidence: (j['confidence'] as num?)?.toDouble() ?? 0.5,
+    );
+  }
 }
+
+final _suffix = RegExp(
+    r"\(By the way\s*[—–-]\s*we say\s*'(.*?)'\s*,\s*not\s*'(.*?)'\.?\)",
+    caseSensitive: false);
+
+/// The reply without its correction suffix.
+String stripCorrectionSuffix(String reply) =>
+    reply.replaceFirst(_suffix, '').trim();
 
 /// Parse the canonical correction suffix. Returns null when the reply has no
 /// correction (the common case) — never invents one.
 Correction? parseCorrectionSuffix(String reply) {
-  final re = RegExp(
-      r"\(By the way\s*[—–-]\s*we say\s*'(.*?)'\s*,\s*not\s*'(.*?)'\.?\)",
-      caseSensitive: false);
-  final m = re.firstMatch(reply);
+  final m = _suffix.firstMatch(reply);
   if (m == null) return null;
   final correct = (m.group(1) ?? '').trim();
   final wrong = (m.group(2) ?? '').trim();
@@ -103,7 +129,16 @@ bool _articleDiff(String w, String c) {
 
 bool _prepositionDiff(String w, String c) {
   const preps = {
-    'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from', 'about', 'into'
+    'in',
+    'on',
+    'at',
+    'to',
+    'for',
+    'of',
+    'with',
+    'from',
+    'about',
+    'into'
   };
   final ws = w.split(' ').toSet(), cs = c.split(' ').toSet();
   return ws.difference(cs).intersection(preps).isNotEmpty ||
@@ -111,14 +146,46 @@ bool _prepositionDiff(String w, String c) {
 }
 
 bool _tenseDiff(String w, String c) {
-  final tense = {'was', 'were', 'is', 'are', 'went', 'go', 'gone', 'did', 'done', 'have', 'has', 'had', 'will', 'would'};
+  final tense = {
+    'was',
+    'were',
+    'is',
+    'are',
+    'went',
+    'go',
+    'gone',
+    'did',
+    'done',
+    'have',
+    'has',
+    'had',
+    'will',
+    'would'
+  };
   final ws = w.split(' ').toSet(), cs = c.split(' ').toSet();
   return ws.difference(cs).intersection(tense).isNotEmpty ||
       cs.difference(ws).intersection(tense).isNotEmpty;
 }
 
 bool _agreementDiff(String w, String c) {
-  final agree = {'he', 'she', 'they', 'we', 'i', 'it', 'has', 'have', 'is', 'are', 'was', 'were', 'goes', 'go', 'does', 'do'};
+  final agree = {
+    'he',
+    'she',
+    'they',
+    'we',
+    'i',
+    'it',
+    'has',
+    'have',
+    'is',
+    'are',
+    'was',
+    'were',
+    'goes',
+    'go',
+    'does',
+    'do'
+  };
   final ws = w.split(' ').toSet(), cs = c.split(' ').toSet();
   return ws.difference(cs).intersection(agree).isNotEmpty ||
       cs.difference(ws).intersection(agree).isNotEmpty;
@@ -163,18 +230,41 @@ bool shouldSurface(Correction c, FeedbackStyle style, int occurrences) {
 /// silence over a mangled guess ("need" and "agreed" are left alone).
 String? _baseForm(String verb) {
   const irregular = {
-    'went': 'go', 'ate': 'eat', 'saw': 'see', 'took': 'take',
-    'came': 'come', 'did': 'do', 'had': 'have', 'was': 'be', 'were': 'be',
-    'bought': 'buy', 'thought': 'think', 'brought': 'bring',
-    'spoke': 'speak', 'wrote': 'write', 'drove': 'drive',
-    'broke': 'break', 'chose': 'choose', 'died': 'die',
-    'lied': 'lie', 'tied': 'tie',
+    'went': 'go',
+    'ate': 'eat',
+    'saw': 'see',
+    'took': 'take',
+    'came': 'come',
+    'did': 'do',
+    'had': 'have',
+    'was': 'be',
+    'were': 'be',
+    'bought': 'buy',
+    'thought': 'think',
+    'brought': 'bring',
+    'spoke': 'speak',
+    'wrote': 'write',
+    'drove': 'drive',
+    'broke': 'break',
+    'chose': 'choose',
+    'died': 'die',
+    'lied': 'lie',
+    'tied': 'tie',
   };
   const eStems = {
-    'liv': 'live', 'lov': 'love', 'mov': 'move', 'us': 'use',
-    'lik': 'like', 'hop': 'hope', 'danc': 'dance', 'clos': 'close',
-    'phon': 'phone', 'smil': 'smile', 'exercis': 'exercise',
-    'practic': 'practice', 'chang': 'change',
+    'liv': 'live',
+    'lov': 'love',
+    'mov': 'move',
+    'us': 'use',
+    'lik': 'like',
+    'hop': 'hope',
+    'danc': 'dance',
+    'clos': 'close',
+    'phon': 'phone',
+    'smil': 'smile',
+    'exercis': 'exercise',
+    'practic': 'practice',
+    'chang': 'change',
   };
   final lower = verb.toLowerCase();
   if (irregular.containsKey(lower)) return irregular[lower];
@@ -195,13 +285,14 @@ String? _baseForm(String verb) {
 /// fallback when the LLM reply carries no correction suffix. Returns null
 /// when no rule fires — never guesses.
 Correction? localCorrect(String sentence) {
-  final didnt = RegExp(r"\bI didn'?t (\w+)", caseSensitive: false).firstMatch(sentence);
+  final didnt =
+      RegExp(r"\bI didn'?t (\w+)", caseSensitive: false).firstMatch(sentence);
   if (didnt != null) {
     final verb = didnt.group(1)!;
     final base = _baseForm(verb);
     if (base != null && base.toLowerCase() != verb.toLowerCase()) {
-      final fixed = sentence.replaceRange(
-          didnt.start, didnt.end, "I didn't $base");
+      final fixed =
+          sentence.replaceRange(didnt.start, didnt.end, "I didn't $base");
       return Correction(
           original: sentence.trim(),
           corrected: fixed.trim(),

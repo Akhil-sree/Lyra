@@ -5,22 +5,31 @@ import '../widgets/chalk_text.dart';
 import '../services/call_engine.dart';
 import '../services/call_recorder.dart';
 import '../services/chat_history_store.dart';
+import '../services/chat_settings.dart';
+import '../services/grammar_correction.dart';
 import '../services/learning_profile.dart';
+import '../services/lesson.dart';
+import '../services/lyra_error.dart';
 import '../services/network_status_service.dart';
 import '../services/practice_library.dart';
 import '../services/settings_store.dart';
+import '../services/tutor_prefs.dart';
+import '../services/tutor_reply.dart';
 import '../services/vocabulary_store.dart';
 import '../theme.dart';
+import '../widgets/correction_card.dart';
 import 'chat_history_screen.dart';
 import 'learning_screen.dart';
 import 'settings_screen.dart';
+import 'welcome_screen.dart';
 
 class CallScreen extends StatefulWidget {
-  const CallScreen({super.key, this.engine, this.chatStore});
+  const CallScreen({super.key, this.engine, this.chatStore, this.prefsStore});
 
   /// Overrides for tests; production uses the real engine and storage.
   final CallEngine? engine;
   final ChatHistoryStore? chatStore;
+  final TutorPrefsStore? prefsStore;
 
   @override
   State<CallScreen> createState() => _CallScreenState();
@@ -28,11 +37,23 @@ class CallScreen extends StatefulWidget {
 
 class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  late final CallEngine _engine = widget.engine ?? CallEngine();
+  final LessonStore _lessons = LessonStore();
+  late final TutorPrefsStore _prefsStore =
+      widget.prefsStore ?? TutorPrefsStore();
+  late final CallEngine _engine =
+      widget.engine ?? CallEngine(lessons: _lessons);
   late final SettingsStore _store = SettingsStore();
-  late final CallRecorder _recorder = CallRecorder(
-      widget.chatStore ?? ChatHistoryStore(),
-      onNewMessages: _learnFrom);
+  late final ChatHistoryStore _chats = widget.chatStore ?? ChatHistoryStore();
+  late final CallRecorder _recorder =
+      CallRecorder(_chats, onNewMessages: _learnFrom);
+
+  /// The saved chat being continued. Its own settings apply until it ends.
+  ChatConversation? _chat;
+
+  /// Messages of the call that are not in the engine's history any more, and
+  /// how many old ones are: the review at the end shows this call only.
+  final List<Map<String, String>> _fullParts = [];
+  int _oldMessages = 0;
   final NetworkStatusService _net = NetworkStatusService();
 
   NetStatus _netStatus = NetStatus.notConfigured;
@@ -44,17 +65,125 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
 
   Timer? _autosaveDebounce;
 
+  /// Languages, corrections and learning summary. The start button waits for
+  /// the first load, so a call never begins in the wrong language.
+  late Future<void> _tutorReady = _loadTutor();
+
+  /// Profile updates run one after another; each one reads, changes and saves.
+  Future<void> _learning = Future.value();
+
+  /// Name of the practice picked in the learning hub, saved with the chat.
+  String _activity = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _engine.onConversationEnded = _recorder.finish;
+    _engine.onConversationEnded = _onConversationEnded;
+    _engine.onLessonCompleted = _onLessonCompleted;
+    _engine.onChatFull = (messages) {
+      _recorder.rollOver(messages);
+      _fullParts.addAll(messages.skip(_oldMessages));
+      _oldMessages = 0;
+    };
+    _recorder.meta = () => {
+          ...chatMeta(_engine.prefs),
+          if (_engine.recap.isNotEmpty) 'recap': _engine.recap,
+          if (_engine.sessionPrompt.isNotEmpty)
+            'practice': _engine.sessionPrompt,
+          if (_engine.lesson != null) 'lesson': _engine.lesson!.topic,
+          if (_engine.sessionPrompt.isNotEmpty && _activity.isNotEmpty)
+            'activity': _activity,
+        };
     // The engine is a Listenable, but the screen does NOT setState on it.
     // Each engine-dependent block below wraps itself in a ListenableBuilder, so
     // a streaming transcript only rebuilds the transcript block instead of the
     // whole screen several times a second.
     _loadConfig();
   }
+
+  Future<void> _loadTutor() async {
+    final saved = await _prefsStore.load();
+    final chat = _chat;
+    final prefs = chat == null ? saved : withChatSettings(saved, chat.meta);
+    final profile = await LearnerProfileStore().load();
+    final words = await VocabularyStore().load();
+    if (!mounted) return;
+    _engine
+      ..prefs = prefs
+      ..profile = profile
+      ..savedWords = words
+      ..dueWords = [
+        for (final w in dueEntries(words, _today()))
+          if (w.language == prefs.languages.target) w.display
+      ].take(3).toList();
+  }
+
+  static String _today() => DateTime.now().toIso8601String().substring(0, 10);
+
+  void _onConversationEnded(List<Map<String, String>> messages) {
+    _recorder.finish(messages);
+    final review = _engine.prefs.corrections == CorrectionMode.after;
+    final found = [..._fullParts, ...messages.skip(_oldMessages)]
+        .map(correctionOf)
+        .whereType<Correction>()
+        .toList();
+    _fullParts.clear();
+    _oldMessages = 0;
+    if (_chat != null) {
+      _chat = null; // the next call uses the ordinary settings again
+      _tutorReady = _loadTutor();
+    }
+    if (!review) return;
+    if (found.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Only at the end of a call, not on top of a new one.
+      if (mounted && _engine.state == CallState.idle) _showReview(found);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _showReview(List<Correction> corrections) => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Palette.tile,
+        isScrollControlled: true,
+        builder: (_) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .8),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(20),
+              children: [
+                Text('Corrections from this call',
+                    style: chalk(28, weight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                for (final c in corrections)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: CorrectionCard(c,
+                        language: _engine.prefs.languages.target,
+                        showOriginal: true),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  void _onLessonCompleted(LessonState lesson) =>
+      _updateProfile((p) => LearningPlanner.recordLesson(
+          p, '${LearningPlanner.topicPrefix}${topicKey(lesson.topic)}', true));
+
+  Future<void> _updateProfile(LearnerProfile Function(LearnerProfile) change) =>
+      _learning = _learning.then((_) async {
+        try {
+          final store = LearnerProfileStore();
+          final next = change(await store.load());
+          await store.save(next);
+          if (mounted) _engine.profile = next;
+        } catch (_) {}
+      });
 
   /// Post-frame: the first frame must not wait on secure storage or a probe.
   void _loadConfig() {
@@ -78,8 +207,23 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         : all[active.clamp(0, all.length - 1)];
     _config = c;
     await _engine.loadConfig(c, configs: all);
+    await _tutorReady;
     if (!mounted) return;
     _refreshStatus(c);
+    if (all.isEmpty && !_engine.prefs.setupSeen) await _openWelcome();
+  }
+
+  Future<void> _openWelcome() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+          builder: (_) => WelcomeScreen(settings: _store, prefs: _prefsStore)),
+    );
+    if (!mounted) return;
+    await (_tutorReady = _loadTutor());
+    // Marked in memory too: if saving failed, do not ask in a loop.
+    _engine.prefs = _engine.prefs.copyWith(setupSeen: true);
+    if (mounted) await _loadConfigAsync();
   }
 
   @override
@@ -99,8 +243,11 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       _autosaveDebounce?.cancel();
       _autosaveDebounce = null;
       _autosave();
+      _engine.suspend();
     } else if (s == AppLifecycleState.inactive) {
       _scheduleAutosave();
+    } else if (s == AppLifecycleState.resumed) {
+      _engine.resumeAfterSuspend();
     }
   }
 
@@ -123,43 +270,54 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   /// patterns, vocab candidates, streak). Best-effort: learning must never
   /// break history saving.
   Future<void> _learnFrom(List<Map<String, String>> msgs) async {
-    try {
-      final profiles = LearnerProfileStore();
-      final vocab = VocabularyStore();
-      var p = await profiles.load();
-      final n = DateTime.now();
-      final today =
-          '${n.year.toString().padLeft(4, '0')}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
-      final pending = <VocabEntry>[];
-      p = observeConversation(p, msgs, today: today, onVocab: pending.add);
-      await profiles.save(p);
-      for (final e in pending) {
-        try {
-          await vocab.add(e);
-        } catch (_) {}
-      }
-    } catch (_) {}
+    final prefs = _engine.prefs;
+    final pending = <VocabEntry>[];
+    await _updateProfile((p) => observeConversation(p, msgs,
+        today: _today(),
+        onVocab: pending.add,
+        language: prefs.languages.target,
+        keepFacts: prefs.shareLearning,
+        // Mistakes say something about the level only if they were all
+        // tracked, in the language being learned.
+        judgeLevel: prefs.languages.speechCode == prefs.languages.target &&
+            (prefs.corrections == CorrectionMode.always ||
+                prefs.corrections == CorrectionMode.after)));
+    final vocab = VocabularyStore();
+    for (final e in pending) {
+      try {
+        await vocab.add(e);
+      } catch (_) {}
+    }
   }
 
   /// Learning hub: one entry point for missions, review, roleplay, stories
   /// and progress. A picked practice returns a session prompt that starts
   /// the next voice call in that mode, reusing the existing call flow.
-  Future<void> _openLearning() async {
+  Future<void> _openLearning({bool offlineFirst = false}) async {
     final res = await Navigator.push(
       context,
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 300),
         pageBuilder: (_, animation, __) => FadeTransition(
           opacity: animation,
-          child: const LearningScreen(),
+          child: LearningScreen(offlineFirst: offlineFirst),
         ),
       ),
     );
     if (!mounted) return;
-    if (res is Map &&
-        res['prompt'] is String &&
-        (res['prompt'] as String).trim().isNotEmpty) {
-      _engine.sessionPrompt = (res['prompt'] as String).trim();
+    await (_tutorReady = _loadTutor()); // words or data may have changed
+    if (!mounted || res is! Map) return;
+    final prompt = '${res['prompt'] ?? ''}'.trim();
+    final topic = '${res['lessonTopic'] ?? ''}'.trim();
+    if (prompt.isNotEmpty || topic.isNotEmpty) {
+      if (_engine.state == CallState.idle) await _leaveChat();
+      if (topic.isNotEmpty) {
+        _engine.lesson = await _lessons.open(topic);
+      } else {
+        _activity = '${res['title'] ?? ''}';
+        _engine.sessionPrompt = prompt;
+      }
+      if (!mounted) return;
       if (_engine.state == CallState.idle) {
         await _toggleCall();
       } else {
@@ -201,8 +359,63 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _toggleCall({bool resume = false}) async {
+  /// Ends a continued chat whose call stopped with a problem, before
+  /// something new begins.
+  Future<void> _leaveChat() async {
+    if (_chat == null) return;
+    await _engine.endCall();
+    _chat = null;
+    await (_tutorReady = _loadTutor());
+  }
+
+  /// Talks on in a saved chat, with the settings it had.
+  Future<void> _continueChat(ChatConversation picked) async {
+    _scaffoldKey.currentState?.closeDrawer();
+    if (_engine.state != CallState.idle || _engine.history.isNotEmpty) {
+      await _engine.endCall();
+    }
+    await _recorder.settled; // it may be the chat that was just open
+    final chat = await _chats.find(picked.id);
+    if (!mounted) return;
+    if (chat == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('This chat could not be opened.', style: chalk(18))));
+      return;
+    }
+    _chat = chat;
+    _activity = chat.meta['activity'] ?? '';
+    _tutorReady = _loadTutor();
+    await _toggleCall(chat: chat);
+  }
+
+  Future<void> _openChat(ChatConversation chat) async {
+    final topic = chat.meta['lesson'];
+    LessonState? lesson;
+    if (topic != null) {
+      // A finished lesson stays finished; the chat goes on as conversation.
+      lesson = (await _lessons.loadAll())
+          .where((l) => !l.isDone && topicKey(l.topic) == topicKey(topic))
+          .firstOrNull;
+    }
+    if (!mounted) return;
+    final full = chat.messages.length >= _engine.chatLimit;
+    _fullParts.clear();
+    _oldMessages = full ? 0 : chat.messages.length;
+    full
+        ? _recorder.startAfter(chat.id)
+        : _recorder.resume(chat.id, chat.messages.length);
+    await _engine.continueChat(
+        messages: full ? const [] : chat.messages,
+        earlier: full ? chat.messages : const [],
+        recap: chat.meta['recap'] ?? '',
+        practice: chat.meta['practice'] ?? '',
+        lesson: lesson);
+  }
+
+  Future<void> _toggleCall(
+      {bool resume = false, ChatConversation? chat}) async {
     if (_engine.state == CallState.idle) {
+      if (!resume && chat == null) await _leaveChat();
       try {
         _engine.config = _config ??= await _store.load();
       } catch (_) {
@@ -214,15 +427,17 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
         ));
         return;
       }
+      await _tutorReady;
       if (!mounted) return;
       _refreshStatusInBackground(_engine.config!);
-      await _engine.start(resume: resume);
+      await (chat == null ? _engine.start(resume: resume) : _openChat(chat));
       if (!mounted) return;
-      if (_engine.error != null) {
+      // A voice warning during the call is not a failed start.
+      if (_engine.error != null && _engine.state == CallState.idle) {
         showDialog(
           context: context,
           builder: (_) => AlertDialog(
-            backgroundColor: const Color(0xFF1F1F1F),
+            backgroundColor: Palette.tile,
             title: Text("Can't start the call",
                 style: chalk(24, weight: FontWeight.w700, color: Colors.white)),
             content:
@@ -270,6 +485,7 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
       ),
     ).then((_) {
       if (!mounted) return;
+      _tutorReady = _loadTutor();
       _loadConfigAsync();
     });
   }
@@ -277,6 +493,8 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
   bool get _hasMessage =>
       _engine.userMessage?.isNotEmpty == true ||
       _engine.lyraMessage != null ||
+      _engine.lastTurn != null ||
+      _engine.notice != null ||
       _engine.error != null;
 
   String get _netLabel {
@@ -293,293 +511,274 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
     }
   }
 
+  bool get _showsText => _engine.prefs.showNotes;
+
+  void _toggleNotes() {
+    _engine.prefs = _engine.prefs.copyWith(showNotes: !_showsText);
+    setState(() {});
+    _keepNotesChoice().ignore(); // only a convenience
+  }
+
+  /// The other settings in use may belong to one chat only.
+  Future<void> _keepNotesChoice() async {
+    final shown = _showsText;
+    final saved = await _prefsStore.load();
+    await _prefsStore.save(saved.copyWith(showNotes: shown));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       key: _scaffoldKey,
       drawer: Drawer(
         width: MediaQuery.of(context).size.width * 0.82,
-        backgroundColor: const Color(0xFF1F1F1F),
-        child: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF1F1F1F), Color(0xFF0D0D0D)],
-            ),
-          ),
-          child: const ChatHistoryScreen(),
-        ),
+        backgroundColor: Palette.background,
+        child: ChatHistoryScreen(store: _chats, onContinue: _continueChat),
       ),
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFF1F1F1F), Color(0xFF0D0D0D)],
-          ),
-        ),
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, box) => Column(
-              children: [
-                // Settings
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Row(
-                    children: [
-                      GestureDetector(
-                        onTap: () => _scaffoldKey.currentState?.openDrawer(),
-                        child: Icon(Icons.menu_rounded,
-                            size: 20,
-                            color: Colors.white.withValues(alpha: .4)),
-                      ),
-                      const Spacer(),
-                      GestureDetector(
-                        onTap: _openSettings,
-                        child: Icon(Icons.settings_rounded,
-                            size: 20,
-                            color: Colors.white.withValues(alpha: .4)),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Shrinks on short screens or large system fonts, so the
-                // transcript and the call buttons always stay visible.
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                      maxHeight: max(120, box.maxHeight - _reservedHeight)),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // Duration. Own rebuild scope: the timer ticks itself once a
-                        // second, and this row must not repaint for every transcript
-                        // update.
-                        ListenableBuilder(
-                          listenable: _engine,
-                          builder: (_, __) => _engine.state == CallState.idle
-                              ? const SizedBox.shrink()
-                              : _TimerText(engine: _engine),
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        // Name + underline never change. Isolated so the pulsing state
-                        // text below cannot repaint them.
-                        RepaintBoundary(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Transform.rotate(
-                                angle: -0.026,
-                                child: Text(
-                                  'Lyra',
-                                  style: chalk(
-                                    88,
-                                    weight: FontWeight.w700,
-                                    color: Colors.white,
-                                    height: 1,
-                                  ),
-                                ),
-                              ),
-                              Transform.rotate(
-                                angle: -0.017,
-                                child: CustomPaint(
-                                  size: Size(260, 14),
-                                  painter: _UnderlinePainter(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // Ring + state text. This block animates (the state text pulses
-                        // forever), so it is repaint-isolated from the transcript.
-                        RepaintBoundary(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ListenableBuilder(
-                                listenable: _engine,
-                                builder: (_, __) =>
-                                    _ChalkRing(state: _engine.state),
-                              ),
-                              const SizedBox(height: 16),
-                              ListenableBuilder(
-                                listenable: _engine,
-                                builder: (_, __) => _StateText(
-                                    state: _engine.state,
-                                    interrupted: _engine.interrupted),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: GestureDetector(
-                            onTap: _refreshStatus,
-                            child: Text(_netLabel,
-                                style: chalk(
-                                  16,
-                                  color: _netStatus == NetStatus.online
-                                      ? Palette.teal.withValues(alpha: .7)
-                                      : Palette.blush.withValues(alpha: .8),
-                                )),
-                          ),
-                        ),
-                        // Learning hub entry. Same chalk-link pattern as the status
-                        // label above: no new tab, no dashboard card, just a doorway
-                        // into missions, review, roleplay and progress.
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: GestureDetector(
-                            onTap: _openLearning,
-                            child: Text('Learn · Practice · Review',
-                                style: chalk(
-                                  20,
-                                  color: Palette.lilac.withValues(alpha: .85),
-                                )),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                // Message overlay - fixed size box, scrollable, NOT full screen.
-                // The only block a streaming transcript is allowed to rebuild.
-                Expanded(
-                  child: ListenableBuilder(
-                    listenable: _engine,
-                    builder: (_, __) {
-                      if (!_hasMessage) return const SizedBox.shrink();
-                      return Center(child: _messageBox());
-                    },
-                  ),
-                ),
-
-                // Buttons - always at bottom, never blocked. Their enabled state and
-                // labels depend on the call state, so this row rebuilds on state
-                // changes only, never on a transcript update.
-                SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 32),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: ListenableBuilder(
-                        listenable: _engine,
-                        builder: (_, __) => Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Column(
-                              children: [
-                                GestureDetector(
-                                  onTap: _engine.state != CallState.idle
-                                      ? _toggleCall
-                                      : null,
-                                  child: _ChalkCircleButton(
-                                    size: 100,
-                                    enabled: _engine.state != CallState.idle,
-                                    child: Transform.rotate(
-                                      angle: pi / 4.5,
-                                      child: Icon(Icons.phone_rounded,
-                                          color: Colors.white, size: 36),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Transform.rotate(
-                                  angle: -0.026,
-                                  child: Text('end call',
-                                      style: chalk(
-                                        30,
-                                        weight: FontWeight.w500,
-                                        color:
-                                            Colors.white.withValues(alpha: 0.8),
-                                      )),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(width: 90),
-                            Column(
-                              children: [
-                                GestureDetector(
-                                  onTap: _engine.state == CallState.idle
-                                      ? _toggleCall
-                                      : (_engine.state == CallState.speaking ||
-                                              _engine.state ==
-                                                  CallState.thinking)
-                                          ? _engine.stopAndProcess
-                                          : null,
-                                  child: _ChalkCircleButton(
-                                    size: 100,
-                                    // Dimmed when there is nothing to interrupt.
-                                    enabled: _engine.state !=
-                                            CallState.connecting &&
-                                        _engine.state != CallState.listening,
-                                    child: Icon(
-                                        _engine.state == CallState.idle
-                                            ? Icons.play_arrow_rounded
-                                            : Icons.stop_rounded,
-                                        color: Colors.white,
-                                        size: 40),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Transform.rotate(
-                                  angle: -0.026,
-                                  child: Text(
-                                      _engine.state == CallState.idle
-                                          ? 'start call'
-                                          : 'interrupt',
-                                      style: chalk(
-                                        30,
-                                        weight: FontWeight.w500,
-                                        color:
-                                            Colors.white.withValues(alpha: 0.8),
-                                      )),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+      backgroundColor: Palette.background,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, box) => ListenableBuilder(
+            listenable: _engine,
+            // Only the parts below that depend on the words rebuild with them.
+            builder: (_, __) => _engine.state == CallState.idle
+                ? _home(box.maxHeight)
+                : _inCall(box.maxHeight),
           ),
         ),
       ),
     );
   }
 
-  /// Height kept free for the top bar, the call buttons and a few transcript
-  /// lines.
-  static const _reservedHeight = 310.0;
+  /// Everything of a fixed size shrinks together on short screens or with a
+  /// large system font, so the buttons always stay visible.
+  static Widget _fit(double maxHeight, Widget child) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      );
 
-  /// Transcript / reply / error card. Kept out of `build` so it is rebuilt in
-  /// its own scope instead of dragging the whole screen with it.
-  Widget _messageBox() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
-      padding: const EdgeInsets.all(20),
-      constraints: const BoxConstraints(maxHeight: 280),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.1),
-          width: 1,
+  Widget _home(double height) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                IconButton(
+                    tooltip: 'Settings',
+                    onPressed: _openSettings,
+                    icon: const Icon(Icons.settings_outlined,
+                        color: Colors.white70)),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: _hasMessage
+                  ? _messageBox(everything: _showsText)
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(children: [
+                        _Avatar(
+                            name: _engine.prefs.contactName,
+                            state: CallState.idle),
+                        const SizedBox(height: 18),
+                        Text(_engine.prefs.contactName,
+                            style: chalk(42, weight: FontWeight.w500)),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: _refreshStatus,
+                          child: Text(_netLabel,
+                              style: chalk(17,
+                                  color: _netStatus == NetStatus.online
+                                      ? Colors.white60
+                                      : Palette.blush)),
+                        ),
+                      ]),
+                    ),
+            ),
+          ),
+          _fit(
+            height * .5,
+            SizedBox(
+              width: 340,
+              child: Column(children: [
+                _Tile(
+                  icon: Icons.school_outlined,
+                  title: 'Learning',
+                  detail: 'Lessons, roleplay, interviews, word review',
+                  onTap: _openLearning,
+                ),
+                const SizedBox(height: 10),
+                _Tile(
+                  icon: Icons.history_rounded,
+                  title: 'Past calls',
+                  detail: 'Read them, or continue one',
+                  onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                ),
+                const SizedBox(height: 18),
+                _CallPill(
+                    icon: Icons.call_rounded,
+                    label: 'Call',
+                    background: Colors.white,
+                    foreground: Colors.black,
+                    onTap: _toggleCall),
+                const SizedBox(height: 24),
+              ]),
+            ),
+          ),
+        ],
+      );
+
+  /// Looks like an ordinary phone call. What was said, and the corrections,
+  /// stay behind the Notes button until the learner opens them.
+  Widget _inCall(double height) {
+    final state = _engine.state;
+    final busy = state == CallState.speaking || state == CallState.thinking;
+    final correction =
+        CallEngine.visibleCorrection(_engine.lastTurn, _engine.prefs);
+    final reading = _hasMessage &&
+        (_showsText || _engine.error != null || _engine.notice != null);
+    return Column(
+      children: [
+        const SizedBox(height: 20),
+        _fit(
+          height * .2,
+          Column(children: [
+            Text(_engine.prefs.contactName,
+                style: chalk(42, weight: FontWeight.w500)),
+            const SizedBox(height: 4),
+            _TimerText(engine: _engine),
+            const SizedBox(height: 4),
+            Text(
+                switch (state) {
+                  CallState.connecting => 'Connecting',
+                  CallState.listening => _engine.muted ? 'Muted' : 'Listening',
+                  CallState.thinking => 'One moment',
+                  _ => 'Speaking',
+                },
+                style: chalk(17, color: Colors.white54)),
+            if (_engine.lesson != null && _showsText)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: Text(
+                    'Lesson: ${_engine.lesson!.topic} · ${_engine.lesson!.progressLabel}',
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: chalk(17, color: Colors.white70)),
+              ),
+          ]),
         ),
+        Expanded(
+          child: Center(
+            child: reading
+                ? _messageBox(everything: _showsText)
+                : Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: RepaintBoundary(
+                          child: _Avatar(
+                              name: _engine.prefs.contactName,
+                              state:
+                                  _engine.muted && state == CallState.listening
+                                      ? CallState.connecting
+                                      : state)),
+                    ),
+                  ),
+          ),
+        ),
+        _fit(
+          height * .52,
+          SizedBox(
+            width: 340,
+            child: Column(children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                _CallButton(
+                    icon: _engine.muted
+                        ? Icons.mic_off_rounded
+                        : Icons.mic_none_rounded,
+                    label: 'Mute',
+                    on: _engine.muted,
+                    onTap: state == CallState.connecting
+                        ? null
+                        : _engine.toggleMute),
+                _CallButton(
+                    icon: Icons.stop_rounded,
+                    label: 'Interrupt',
+                    // Dimmed when there is nothing to interrupt.
+                    onTap: busy ? _engine.stopAndProcess : null),
+                _CallButton(
+                    icon: Icons.notes_rounded,
+                    label: 'Notes',
+                    on: _showsText,
+                    dot: !_showsText && correction != null,
+                    onTap: _toggleNotes),
+              ]),
+              const SizedBox(height: 16),
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                _CallButton(
+                    icon: Icons.replay_rounded,
+                    label: 'Repeat',
+                    onTap: _engine.canRepeat ? _engine.repeatLast : null),
+                _CallButton(
+                    icon: Icons.slow_motion_video_rounded,
+                    label: 'Slower',
+                    on: _engine.slowSpeech,
+                    onTap: _engine.toggleSlow),
+                _CallButton(
+                    icon: Icons.school_outlined,
+                    label: 'Learning',
+                    onTap: _openLearning),
+              ]),
+              const SizedBox(height: 22),
+              _CallPill(
+                  icon: Icons.call_end_rounded,
+                  label: 'End call',
+                  background: Palette.red,
+                  foreground: Colors.white,
+                  onTap: _toggleCall),
+              const SizedBox(height: 24),
+            ]),
+          ),
+        ),
+      ],
+    );
+  }
+
+  static String _timingLine(List<TurnTiming> all) {
+    String s(num ms) => (ms / 1000).toStringAsFixed(1);
+    final t = all.last;
+    final average = all.fold(0, (n, t) => n + t.totalMs) / all.length;
+    return 'Wait ${s(t.waitMs)} + ${t.fromPhone ? 'phone' : 'AI'} ${s(t.aiMs)} '
+        '+ voice ${s(t.voiceMs)} = ${s(t.totalMs)} s'
+        '${all.length > 1 ? '\nAverage of ${all.length}: ${s(average)} s' : ''}';
+  }
+
+  /// Transcript, reply and corrections, or only a problem that needs attention
+  /// when [everything] is false.
+  Widget _messageBox({required bool everything}) {
+    // While the learner thinks about an answer, the last reply and its
+    // correction stay readable.
+    final waiting = _engine.userMessage?.isNotEmpty != true;
+    final said =
+        _engine.lyraMessage ?? (waiting ? _engine.lastTurn?.text : null);
+    final correction = said == null
+        ? null
+        : CallEngine.visibleCorrection(_engine.lastTurn, _engine.prefs);
+    final offline = const {
+      LyraErrorCode.noInternet,
+      LyraErrorCode.openRouterTimeout,
+      LyraErrorCode.openRouterUnavailable,
+    }.contains(_engine.errorCode);
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.all(20),
+      constraints: const BoxConstraints(maxHeight: 400),
+      decoration: BoxDecoration(
+        color: Palette.tile,
+        borderRadius: BorderRadius.circular(28),
       ),
       child: SingleChildScrollView(
         child: Column(
@@ -592,25 +791,27 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                   textAlign: TextAlign.center,
                   style: chalk(20, color: Palette.blush)),
               const SizedBox(height: 8),
-              GestureDetector(
-                onTap: _retry,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Palette.blush.withValues(alpha: .15),
-                    borderRadius: BorderRadius.circular(16),
-                    border:
-                        Border.all(color: Palette.blush.withValues(alpha: .6)),
-                  ),
-                  child: Text('Retry', style: chalk(18, color: Palette.blush)),
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  ChalkChip('Retry', color: Palette.blush, onTap: _retry),
+                  if (offline)
+                    ChalkChip('Practise offline',
+                        onTap: () => _openLearning(offlineFirst: true)),
+                ],
               ),
+              const SizedBox(height: 8),
             ],
-            if (_engine.userMessage?.isNotEmpty == true) ...[
-              Text('You',
-                  style:
-                      chalk(24, weight: FontWeight.w700, color: Palette.teal)),
+            if (_engine.notice != null) ...[
+              Text(_engine.notice!,
+                  textAlign: TextAlign.center,
+                  style: chalk(17, color: Palette.amber)),
+              const SizedBox(height: 8),
+            ],
+            if (everything && _engine.userMessage?.isNotEmpty == true) ...[
+              Text('You', style: chalk(17, color: Colors.white54)),
               const SizedBox(height: 4),
               Text(_engine.userMessage!,
                   textAlign: TextAlign.center,
@@ -618,15 +819,36 @@ class _CallScreenState extends State<CallScreen> with WidgetsBindingObserver {
                       chalk(22, color: Colors.white.withValues(alpha: 0.95))),
               const SizedBox(height: 16),
             ],
-            if (_engine.lyraMessage != null) ...[
-              Text('Lyra',
-                  style:
-                      chalk(24, weight: FontWeight.w700, color: Palette.lilac)),
+            if (everything && said != null) ...[
+              Text('Lyra', style: chalk(17, color: Colors.white54)),
               const SizedBox(height: 4),
-              Text(_engine.lyraMessage!,
+              Text(said,
                   textAlign: TextAlign.center,
                   style:
                       chalk(22, color: Colors.white.withValues(alpha: 0.95))),
+              if (_engine.lastTurn?.text == said &&
+                  _engine.lastTurn!.english.isNotEmpty)
+                EnglishMeaning(_engine.lastTurn!.english, centered: true),
+              if (correction != null) ...[
+                const SizedBox(height: 10),
+                CorrectionCard(correction,
+                    language: _engine.prefs.languages.target),
+              ],
+              for (final v in _engine.lastTurn?.vocab ?? const <VocabNote>[])
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: VocabCard(v)),
+              if (_engine.prefs.showTiming && _engine.timings.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(_timingLine(_engine.timings),
+                      textAlign: TextAlign.center,
+                      style: chalk(16, color: Colors.white60)),
+                ),
+              if (_engine.canRepeat && _engine.state != CallState.idle) ...[
+                const SizedBox(height: 12),
+                ChalkChip('Say it more simply', onTap: _engine.explainSimply),
+              ],
             ],
           ],
         ),
@@ -667,256 +889,226 @@ class _TimerTextState extends State<_TimerText> {
 
   @override
   Widget build(BuildContext context) {
-    return Transform.rotate(
-      angle: -0.017,
-      child: Text(_fmt,
-          style: chalk(
-            42,
-            weight: FontWeight.w500,
-            color: Colors.white.withValues(alpha: 0.9),
-            letterSpacing: 4,
-          )),
-    );
+    return Text(_fmt,
+        style: const TextStyle(
+            fontSize: 17,
+            color: Colors.white70,
+            fontFeatures: [FontFeature.tabularFigures()]));
   }
 }
 
-// 2D chalk ring
-class _ChalkRing extends StatelessWidget {
+/// The contact picture inside a ring of dots that shows who is talking.
+class _Avatar extends StatefulWidget {
+  final String name;
   final CallState state;
-  const _ChalkRing({required this.state});
+  const _Avatar({required this.name, required this.state});
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 130,
-      height: 130,
-      child: CustomPaint(
-        painter: _ChalkRingPainter(active: state != CallState.idle),
-        child: Center(
-          child: Icon(Icons.phone_rounded, color: Colors.white, size: 40),
-        ),
-      ),
-    );
-  }
+  State<_Avatar> createState() => _AvatarState();
 }
 
-class _ChalkRingPainter extends CustomPainter {
-  final bool active;
-  _ChalkRingPainter({required this.active});
+class _AvatarState extends State<_Avatar> with SingleTickerProviderStateMixin {
+  late final AnimationController _turn = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1800));
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final r = size.width / 2 - 8;
-
-    final outlinePaint = Paint()
-      ..color = Colors.white.withValues(alpha: active ? 0.85 : 0.4)
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final circlePath = Path();
-    for (int i = 0; i <= 80; i++) {
-      final angle = (i / 80) * 2 * pi;
-      final wobble = (Random(i + 42).nextDouble() - 0.5) * 2.5;
-      final px = cx + (r + wobble) * cos(angle);
-      final py = cy + (r + wobble) * sin(angle);
-      i == 0 ? circlePath.moveTo(px, py) : circlePath.lineTo(px, py);
-    }
-    circlePath.close();
-    canvas.drawPath(circlePath, outlinePaint);
-
-    final innerR = r - 16;
-    if (innerR > 10) {
-      final innerPaint = Paint()
-        ..color = Colors.white.withValues(alpha: active ? 0.35 : 0.15)
-        ..strokeWidth = 1.0
-        ..style = PaintingStyle.stroke;
-
-      final innerPath = Path();
-      for (int i = 0; i <= 80; i++) {
-        final angle = (i / 80) * 2 * pi;
-        final wobble = (Random(i + 99).nextDouble() - 0.5) * 2.0;
-        final px = cx + (innerR + wobble) * cos(angle);
-        final py = cy + (innerR + wobble) * sin(angle);
-        i == 0 ? innerPath.moveTo(px, py) : innerPath.lineTo(px, py);
-      }
-      innerPath.close();
-      canvas.drawPath(innerPath, innerPaint);
-    }
-
-    final fillPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.06)
-      ..strokeWidth = 0.6
-      ..style = PaintingStyle.stroke;
-
-    canvas.save();
-    canvas.clipPath(circlePath);
-    for (double i = -size.height; i < size.width + size.height; i += 8) {
-      canvas.drawLine(
-          Offset(i, 0), Offset(i + size.height, size.height), fillPaint);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _ChalkRingPainter old) => old.active != active;
-}
-
-// Chalk circle button
-class _ChalkCircleButton extends StatelessWidget {
-  final double size;
-  final bool enabled;
-  final Widget child;
-  const _ChalkCircleButton({
-    required this.size,
-    required this.enabled,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.3,
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: CustomPaint(
-          painter: _ChalkCirclePainter(),
-          child: Center(child: child),
-        ),
-      ),
-    );
-  }
-}
-
-// State text
-class _StateText extends StatefulWidget {
-  final CallState state;
-  final bool interrupted;
-  const _StateText({required this.state, this.interrupted = false});
-
-  @override
-  State<_StateText> createState() => _StateTextState();
-}
-
-class _StateTextState extends State<_StateText>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+  bool get _moves =>
+      widget.state == CallState.thinking || widget.state == CallState.speaking;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2500),
-    )..repeat(reverse: true);
+    if (_moves) _turn.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_Avatar old) {
+    super.didUpdateWidget(old);
+    if (_moves == _turn.isAnimating) return;
+    _moves ? _turn.repeat() : _turn.stop();
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _turn.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final interrupted = widget.interrupted;
-    final text = switch (widget.state) {
-      CallState.idle => interrupted ? 'Interrupted' : 'Ready',
-      CallState.connecting => 'Connecting...',
-      CallState.listening => 'Listening...',
-      CallState.thinking => 'Thinking...',
-      CallState.speaking => 'Lyra is speaking...',
-    };
-
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, _) {
-        final opacity =
-            widget.state == CallState.idle ? 0.55 : 0.3 + 0.4 * _ctrl.value;
-        return Transform.rotate(
-          angle: 0.017,
-          child: Text(text,
-              style: chalk(
-                44,
-                weight: FontWeight.w500,
-                color: Colors.white.withValues(alpha: opacity),
-                letterSpacing: 2,
-              )),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: 190,
+        child: CustomPaint(
+          painter: _DotRing(widget.state, _turn),
+          child: Center(
+            child: Container(
+              width: 136,
+              height: 136,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                  shape: BoxShape.circle, color: Palette.tile),
+              child: Text(widget.name.characters.first.toUpperCase(),
+                  style: chalk(70, weight: FontWeight.w400)),
+            ),
+          ),
+        ),
+      );
 }
 
-// Chalk circle painter
-class _ChalkCirclePainter extends CustomPainter {
+class _DotRing extends CustomPainter {
+  final CallState state;
+  final Animation<double> turn;
+  _DotRing(this.state, this.turn) : super(repaint: turn);
+
+  static const _dots = 40;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    final r = size.width / 2 - 4;
-
-    final fillPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.1)
-      ..strokeWidth = 0.6
-      ..style = PaintingStyle.stroke;
-
-    final clipPath = Path()
-      ..addOval(Rect.fromCircle(center: Offset(cx, cy), radius: r));
-    canvas.save();
-    canvas.clipPath(clipPath);
-    for (double i = -size.height; i < size.width + size.height; i += 7) {
-      canvas.drawLine(
-          Offset(i, 0), Offset(i + size.height, size.height), fillPaint);
+    final middle = size.center(Offset.zero);
+    final radius = size.width / 2 - 6;
+    for (var i = 0; i < _dots; i++) {
+      final at = i / _dots;
+      // How far behind the moving head this dot is, from 0 to 1.
+      final behind = (turn.value - at) % 1.0;
+      final light = switch (state) {
+        CallState.listening => 1.0,
+        CallState.thinking => max(.15, 1 - behind * 2),
+        CallState.speaking =>
+          .35 + .65 * (.5 + .5 * sin((at * 4 - turn.value * 2) * 2 * pi)),
+        _ => .22,
+      };
+      final angle = at * 2 * pi - pi / 2;
+      canvas.drawCircle(
+          middle + Offset(cos(angle), sin(angle)) * radius,
+          2.4,
+          Paint()
+            ..color = (state == CallState.speaking ? Palette.red : Colors.white)
+                .withValues(alpha: light));
     }
-    canvas.restore();
-
-    final outlinePaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 3.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    final path = Path();
-    final rng = Random(42);
-    for (int i = 0; i <= 60; i++) {
-      final angle = (i / 60) * 2 * pi;
-      final wobble = rng.nextDouble() * 2 - 1;
-      final px = cx + (r + wobble) * cos(angle);
-      final py = cy + (r + wobble) * sin(angle);
-      i == 0 ? path.moveTo(px, py) : path.lineTo(px, py);
-    }
-    path.close();
-    canvas.drawPath(path, outlinePaint);
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_DotRing old) => old.state != state;
 }
 
-// Underline painter
-class _UnderlinePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.7)
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
+/// A round button as in a phone's call screen. White while switched on.
+class _CallButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool on;
 
-    final rng = Random(7);
-    final path = Path();
-    path.moveTo(4, 8);
-    for (double x = 4; x < size.width - 4; x += 2) {
-      final y = 5 + rng.nextDouble() * 6 + sin(x / 30) * 2;
-      path.lineTo(x, y);
-    }
-    canvas.drawPath(path, paint);
-  }
+  /// A small red mark: there is something new behind this button.
+  final bool dot;
+  final VoidCallback? onTap;
+  const _CallButton(
+      {required this.icon,
+      required this.label,
+      required this.onTap,
+      this.on = false,
+      this.dot = false});
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: onTap != null,
+        toggled: on,
+        label: dot ? '$label, new correction' : label,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Opacity(
+            opacity: onTap == null ? .35 : 1,
+            child: SizedBox(
+              width: 100,
+              child: Column(children: [
+                Badge(
+                  isLabelVisible: dot,
+                  smallSize: 12,
+                  backgroundColor: Palette.red,
+                  child: Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: on ? Colors.white : Palette.tile),
+                    child: Icon(icon,
+                        size: 28, color: on ? Colors.black : Colors.white),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(label,
+                    maxLines: 1, style: chalk(16, color: Colors.white70)),
+              ]),
+            ),
+          ),
+        ),
+      );
+}
+
+/// The wide button that starts or ends a call.
+class _CallPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color background, foreground;
+  final VoidCallback onTap;
+  const _CallPill(
+      {required this.icon,
+      required this.label,
+      required this.background,
+      required this.foreground,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 340,
+        height: 68,
+        child: FilledButton.icon(
+          onPressed: onTap,
+          style: FilledButton.styleFrom(
+              backgroundColor: background,
+              foregroundColor: foreground,
+              shape: const StadiumBorder()),
+          icon: Icon(icon, size: 26),
+          label: Text(label,
+              style: chalk(21, weight: FontWeight.w500, color: foreground)),
+        ),
+      );
+}
+
+class _Tile extends StatelessWidget {
+  final IconData icon;
+  final String title, detail;
+  final VoidCallback onTap;
+  const _Tile(
+      {required this.icon,
+      required this.title,
+      required this.detail,
+      required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Material(
+        color: Palette.tile,
+        borderRadius: BorderRadius.circular(28),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Row(children: [
+              Icon(icon, size: 26, color: Colors.white),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: chalk(21, weight: FontWeight.w500)),
+                    Text(detail, style: chalk(16, color: Colors.white60)),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+            ]),
+          ),
+        ),
+      );
 }

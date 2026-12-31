@@ -34,6 +34,27 @@ CefrLevel cefrFrom(String? s) {
   );
 }
 
+/// What one day of speaking looked like. Counts only, no text.
+class PracticeSample {
+  final String date; // yyyy-mm-dd
+  final int turns, words, errors;
+  const PracticeSample(this.date,
+      {this.turns = 0, this.words = 0, this.errors = 0});
+
+  PracticeSample operator +(PracticeSample o) => PracticeSample(date,
+      turns: turns + o.turns,
+      words: words + o.words,
+      errors: errors + o.errors);
+
+  Map<String, dynamic> toJson() =>
+      {'date': date, 'turns': turns, 'words': words, 'errors': errors};
+
+  factory PracticeSample.fromJson(Map j) => PracticeSample('${j['date']}',
+      turns: (j['turns'] as num?)?.toInt() ?? 0,
+      words: (j['words'] as num?)?.toInt() ?? 0,
+      errors: (j['errors'] as num?)?.toInt() ?? 0);
+}
+
 class LearnerProfile {
   final CefrLevel estimatedLevel;
   final bool levelAssessed; // false = onboarding guess, needs assessment
@@ -48,6 +69,18 @@ class LearnerProfile {
   final List<String> recentObjectives;
   final List<String> skillsDue;
 
+  /// One entry per practice day, newest last.
+  final List<PracticeSample> samples;
+
+  /// Speech since the level last changed: the evidence for the next change.
+  final PracticeSample evidence;
+
+  /// Completed lessons already used for a level change.
+  final int lessonsCounted;
+
+  /// A few things the learner told Lyra, so calls need not repeat them.
+  final List<String> facts;
+
   const LearnerProfile({
     this.estimatedLevel = CefrLevel.a1,
     this.levelAssessed = false,
@@ -61,6 +94,10 @@ class LearnerProfile {
     this.lastPracticeDate,
     this.recentObjectives = const [],
     this.skillsDue = const [],
+    this.samples = const [],
+    this.evidence = const PracticeSample(''),
+    this.lessonsCounted = 0,
+    this.facts = const [],
   });
 
   LearnerProfile copyWith({
@@ -76,6 +113,10 @@ class LearnerProfile {
     String? lastPracticeDate,
     List<String>? recentObjectives,
     List<String>? skillsDue,
+    List<PracticeSample>? samples,
+    PracticeSample? evidence,
+    int? lessonsCounted,
+    List<String>? facts,
   }) =>
       LearnerProfile(
         estimatedLevel: estimatedLevel ?? this.estimatedLevel,
@@ -90,9 +131,17 @@ class LearnerProfile {
         lastPracticeDate: lastPracticeDate ?? this.lastPracticeDate,
         recentObjectives: recentObjectives ?? this.recentObjectives,
         skillsDue: skillsDue ?? this.skillsDue,
+        samples: samples ?? this.samples,
+        evidence: evidence ?? this.evidence,
+        lessonsCounted: lessonsCounted ?? this.lessonsCounted,
+        facts: facts ?? this.facts,
       );
 
+  /// Version 1 had no version field and no speaking evidence.
+  static const version = 2;
+
   Map<String, dynamic> toJson() => {
+        'version': version,
         'estimatedLevel': estimatedLevel.name,
         'levelAssessed': levelAssessed,
         'goals': goals,
@@ -105,16 +154,21 @@ class LearnerProfile {
         'lastPracticeDate': lastPracticeDate,
         'recentObjectives': recentObjectives,
         'skillsDue': skillsDue,
+        'samples': [for (final s in samples) s.toJson()],
+        'evidence': evidence.toJson(),
+        'lessonsCounted': lessonsCounted,
+        'facts': facts,
       };
 
   factory LearnerProfile.fromJson(Map<String, dynamic> j) => LearnerProfile(
         estimatedLevel: cefrFrom(j['estimatedLevel'] as String?),
         levelAssessed: j['levelAssessed'] as bool? ?? false,
         goals: (j['goals'] as List? ?? []).whereType<String>().toList(),
-        errorCounts: Map<String, int>.from(
-            (j['errorCounts'] as Map? ?? {}).map((k, v) => MapEntry('$k', (v as num).toInt()))),
+        errorCounts: Map<String, int>.from((j['errorCounts'] as Map? ?? {})
+            .map((k, v) => MapEntry('$k', (v as num).toInt()))),
         lessonOutcomes: Map<String, int>.from(
-            (j['lessonOutcomes'] as Map? ?? {}).map((k, v) => MapEntry('$k', (v as num).toInt()))),
+            (j['lessonOutcomes'] as Map? ?? {})
+                .map((k, v) => MapEntry('$k', (v as num).toInt()))),
         feedbackStyle: feedbackStyleFrom(j['feedbackStyle'] as String?),
         difficulty: (j['difficulty'] as String? ?? 'normal'),
         dailyGoalMinutes: (j['dailyGoalMinutes'] as num?)?.toInt() ?? 10,
@@ -123,6 +177,13 @@ class LearnerProfile {
         recentObjectives:
             (j['recentObjectives'] as List? ?? []).whereType<String>().toList(),
         skillsDue: (j['skillsDue'] as List? ?? []).whereType<String>().toList(),
+        samples: (j['samples'] as List? ?? [])
+            .whereType<Map>()
+            .map(PracticeSample.fromJson)
+            .toList(),
+        evidence: PracticeSample.fromJson(j['evidence'] as Map? ?? const {}),
+        lessonsCounted: (j['lessonsCounted'] as num?)?.toInt() ?? 0,
+        facts: (j['facts'] as List? ?? []).whereType<String>().toList(),
       );
 }
 
@@ -153,10 +214,16 @@ class LearningPlanner {
     return p.difficulty;
   }
 
-  static String _stepUp(String d) =>
-      d == 'easy' ? 'normal' : d == 'normal' ? 'hard' : 'hard';
-  static String _stepDown(String d) =>
-      d == 'hard' ? 'normal' : d == 'normal' ? 'easy' : 'easy';
+  static String _stepUp(String d) => d == 'easy'
+      ? 'normal'
+      : d == 'normal'
+          ? 'hard'
+          : 'hard';
+  static String _stepDown(String d) => d == 'hard'
+      ? 'normal'
+      : d == 'normal'
+          ? 'easy'
+          : 'easy';
 
   /// Record one error occurrence. Returns updated profile (capped maps).
   static LearnerProfile recordError(LearnerProfile p, String category) {
@@ -213,8 +280,14 @@ class LearningPlanner {
   /// the estimate up one step and mark it assessed. Never jumps, never based
   /// on a single LLM guess.
   static LearnerProfile maybePromote(LearnerProfile p) {
-    final total = p.lessonOutcomes.values.fold(0, (a, b) => a + b);
-    if (total >= 5) {
+    // Finishing a lesson on another subject says nothing about language level.
+    final total = p.lessonOutcomes.entries
+        .where((e) =>
+            !e.key.startsWith(topicPrefix) && !e.key.startsWith(fixPrefix))
+        .fold(0, (a, e) => a + e.value);
+    // Lessons count once; otherwise every later call would promote again.
+    if (total - p.lessonsCounted >= 5) {
+      p = p.copyWith(lessonsCounted: total);
       final idx = p.estimatedLevel.index;
       if (idx < CefrLevel.values.length - 1) {
         return p.copyWith(
@@ -225,13 +298,55 @@ class LearningPlanner {
     return p;
   }
 
+  static const topicPrefix = 'topic:';
+  static const fixPrefix = 'fix:'; // one mistake practised
+  static const maxSamples = 30;
+
+  /// Adds measured speech. [judgeLevel] is false when mistakes were not
+  /// tracked or the learner was not speaking the language they are learning.
+  static LearnerProfile recordSpeech(LearnerProfile p, PracticeSample s,
+      {required bool judgeLevel}) {
+    if (s.turns == 0) return p;
+    final samples = List.of(p.samples);
+    if (samples.isNotEmpty && samples.last.date == s.date) {
+      samples.last = samples.last + s;
+    } else {
+      samples.add(s);
+    }
+    while (samples.length > maxSamples) {
+      samples.removeAt(0);
+    }
+    p = p.copyWith(samples: samples);
+    return judgeLevel ? _adjustLevel(p.copyWith(evidence: p.evidence + s)) : p;
+  }
+
+  /// One careful step after at least 30 answers and 400 words: up when answers
+  /// are long and nearly free of mistakes, down when mistakes are frequent.
+  static LearnerProfile _adjustLevel(LearnerProfile p) {
+    final e = p.evidence;
+    if (e.turns < 30 || e.words < 400) return p;
+    final per100 = e.errors / e.words * 100;
+    final step = per100 < 2 && e.words / e.turns >= 8
+        ? 1
+        : per100 > 15
+            ? -1
+            : 0;
+    final i =
+        (p.estimatedLevel.index + step).clamp(0, CefrLevel.values.length - 1);
+    return p.copyWith(
+        estimatedLevel: CefrLevel.values[i],
+        levelAssessed: true,
+        evidence: const PracticeSample(''));
+  }
+
   /// Smallest context the AI needs: level, style, top weakness, recent goals.
   /// Never the whole history.
   static String contextBlurb(LearnerProfile p) {
     final top = p.errorCounts.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     final weak = top.isEmpty ? 'none yet' : top.first.key;
-    final goals = p.goals.isEmpty ? 'general fluency' : p.goals.take(3).join(', ');
+    final goals =
+        p.goals.isEmpty ? 'general fluency' : p.goals.take(3).join(', ');
     return 'Level ${cefrLabel(p.estimatedLevel)}${p.levelAssessed ? '' : ' (estimate)'}. '
         'Style ${p.feedbackStyle.name}. Weakness: $weak. Goals: $goals.';
   }
